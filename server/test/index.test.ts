@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DISCUSSIONS, handle, hiddenReason, parseOrigins, parsePolicy, readAssessment, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
+import { MAX_DISCUSSIONS, handle, hiddenReason, parsePolicy, readAssessment, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
 
 const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
@@ -195,9 +195,9 @@ test('token: preflight', async () => {
 });
 
 test('origins: parsing and validation', () => {
-  assert.deepEqual(parseOrigins('{"origins": ["https://a.org/x", "http://localhost:4200", "http://b.org", "nope", 3]}'), ['https://a.org', 'http://localhost:4200']);
-  assert.deepEqual(parseOrigins('not json'), []);
-  assert.deepEqual(parseOrigins('{"origins": "https://a.org"}'), []);
+  assert.deepEqual(parsePolicy('{"origins": ["https://a.org/x", "http://localhost:4200", "http://b.org", "nope", 3]}').origins, ['https://a.org', 'http://localhost:4200']);
+  assert.deepEqual(parsePolicy('not json').origins, []);
+  assert.deepEqual(parsePolicy('{"origins": "https://a.org"}').origins, []);
   assert.equal(validOrigin('http://127.0.0.1:8000/x'), 'http://127.0.0.1:8000');
   assert.equal(validOrigin('ftp://a.org'), undefined);
 });

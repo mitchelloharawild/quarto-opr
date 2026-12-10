@@ -152,11 +152,6 @@ export function parsePolicy(text: string): Policy {
   };
 }
 
-/** The `origins` of a peer-review.json file, normalised; [] if it is invalid. */
-export function parseOrigins(text: string): string[] {
-  return parsePolicy(text).origins;
-}
-
 async function repoPolicy(repo: string): Promise<Policy> {
   const key = repo.toLowerCase();
   const hit = policyCache.get(key);
@@ -256,10 +251,11 @@ async function callback(url: URL, env: Env): Promise<Response> {
   return send({ pr_code: code, pr_ticket: ticket });
 }
 
-const cors = (o: string) => ({
+/** CORS for one origin: /token takes JSON, /protected also the reader's token. */
+const cors = (o: string, withAuth = false) => ({
   'Access-Control-Allow-Origin': o,
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': withAuth ? 'GET, POST, OPTIONS' : 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': withAuth ? 'Authorization, Content-Type' : 'Content-Type',
   'Access-Control-Max-Age': '600',
   Vary: 'Origin',
 });
@@ -404,7 +400,6 @@ function readMeta(body: unknown): Record<string, any> | undefined {
   }
 }
 
-/** The App's slug, which is its bot's login. */
 export type Assessment = Record<string, { term: string; label: string; rank: number; of: number }>;
 const SCALE_ID_RE = /^[a-z][a-z0-9-]*$/;
 
@@ -426,6 +421,7 @@ export function readAssessment(a: unknown): Assessment | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The App's slug, which is its bot's login. */
 async function appSlug(env: Env): Promise<string> {
   const hit = appSlugCache.get('slug');
   if (hit) return hit;
@@ -740,14 +736,6 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
 // service can compute, so it can find and update the reviewer's review, keep to
 // one review per account and refuse blocked reviewers, without storing anything.
 
-const userCors = (o: string) => ({
-  'Access-Control-Allow-Origin': o,
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Max-Age': '600',
-  Vary: 'Origin',
-});
-
 /** The client's body with its metadata marked protected by `rid`; undefined if it has none for `file`. */
 function protectedBody(body: string, file: string, rid: string): string | undefined {
   const m = META_RE.exec(body);
@@ -765,7 +753,7 @@ async function protectedPreflight(req: Request, url: URL): Promise<Response> {
   const o = req.headers.get('Origin') ?? '';
   const repo = url.searchParams.get('repo') ?? '';
   const ok = !!o && REPO_RE.test(repo) && (await repoOrigins(repo)).includes(o);
-  return new Response(null, { status: 204, headers: ok ? userCors(o) : { Vary: 'Origin' } });
+  return new Response(null, { status: 204, headers: ok ? cors(o, true) : { Vary: 'Origin' } });
 }
 
 async function protectedReview(req: Request, url: URL, env: Env): Promise<Response> {
@@ -788,7 +776,7 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
   const o = req.headers.get('Origin') ?? '';
   const policy = await repoPolicy(repo);
   if (!o || !policy.origins.includes(o)) return json(403, { error: 'origin_not_declared' });
-  const h = userCors(o);
+  const h = cors(o, true);
   const fail = (status: number, error: string, extra: object = {}) => json(status, { error, ...extra }, h);
   if (!env.RID_KEY) return fail(501, 'protected_unavailable');
 
@@ -993,11 +981,12 @@ async function categories(url: URL, env: Env): Promise<Response> {
   try {
     const tok = await installToken(env, repo);
     const [owner, name] = repo.split('/');
-    const j = await gh(tok, 'POST', '/graphql', {
-      query: 'query($o:String!,$n:String!){repository(owner:$o,name:$n){databaseId isPrivate hasDiscussionsEnabled discussionCategories(first:50){nodes{name slug emoji description}}}}',
-      variables: { o: owner, n: name },
-    });
-    const r = j.data?.repository;
+    const d = await gql(
+      tok,
+      'query($o:String!,$n:String!){repository(owner:$o,name:$n){databaseId isPrivate hasDiscussionsEnabled discussionCategories(first:50){nodes{name slug emoji description}}}}',
+      { o: owner, n: name },
+    );
+    const r = d?.repository;
     if (!r || r.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
     return json(200, { repo, repoId: r.databaseId, discussions: r.hasDiscussionsEnabled, categories: r.discussionCategories.nodes }, PUBLIC);
   } catch (e) {
