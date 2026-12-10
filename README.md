@@ -1,9 +1,10 @@
 # quarto-opr
 
 Open peer review for papers written in Quarto. Readers sign in with GitHub and
-write a review directly on the paper's web page. Each review is posted as a
-**GitHub Discussion** in the paper's repository, where authors and other
-readers can reply.
+review the paper on its own web page. Each review is posted as a **GitHub
+Discussion** in the paper's repository, where authors and other readers can
+reply. A banner at the top of the paper shows whether the version on screen
+has been reviewed, by whom, and how they assessed it.
 
 Status: in development. Licence: MIT.
 
@@ -35,46 +36,32 @@ Status: in development. Licence: MIT.
      { "origins": ["https://owner.github.io"] }
      ```
 
-4. **Render and publish** your site. Readers will see a [review
-   banner](#the-banner) on the paper and can sign in to leave a review.
+4. **Render and publish** your site.
 
 The [configurator](docs/configure.html) can check your repository and write
 the `_quarto.yml` snippet for you.
 
-## Options
+## How review works
 
-All options go under `opr:`. Only `repo` is required.
+quarto-opr follows **post-publication review**: the paper is public first,
+and reviews are added to its record afterwards. When you publish your own
+paper you are also its editor, so the extension doesn't issue a verdict.
+Instead it shows the evidence a reader needs to judge it:
 
-| Option     | Default              | Purpose                                                  |
-|------------|----------------------|----------------------------------------------------------|
-| `repo`     | —                    | Repository (`owner/name`) where reviews are posted.      |
-| `category` | `General`            | Discussion category for reviews.                         |
-| `version`  | document `version:`  | Paper version recorded with each review.                 |
-| `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
-| `guide`    | none                 | Link to your "how to review" guidance.                   |
-| `conduct`  | none                 | Link to your code of conduct. Reviewers must confirm they have read it before posting. |
-| `scales`   | `[soundness, contribution]` | Questions reviewers answer with a defined term. See [Assessment scales](#assessment-scales). |
-| `repo-id`  | looked up on render  | Numeric repository id; set it to render offline.         |
-| `service`  | `https://opr.nectric.com.au` | Service for sign-in and the review index.        |
-| `client-id`| the default App's    | Client ID of the GitHub App that `service` uses.         |
+- **Reviews are tied to a version.** The banner reports on the version on
+  screen. Reviews of earlier versions stay visible, in grey.
+- **Reviewers are named.** Each review is posted under the reviewer's GitHub
+  account, with their competing interests. You can let reviewers
+  [protect their identity](#protected-identity), but each GitHub account
+  still gets one review per paper.
+- **Several scales, no score.** Reviewers assess the paper on a few
+  independent [scales](#assessment-scales). Every reviewer's answer is shown;
+  nothing is averaged.
+- **Nothing disappears silently.** Authors can [hide](#moderation) a review
+  that breaks the code of conduct, but the banner counts it and readers can
+  still open it.
 
-To turn reviews off for one page, put `opr: false` in its front matter.
-
-### Using a custom category
-
-Reviews go in the **General** discussion category unless you set `category:`.
-To use your own (e.g. "Reviews"), create it under the repository's Discussions
-tab first. It must let anyone start a discussion, so don't use an
-*Announcements*-type category.
-
-## The banner
-
-A banner above the paper says whether the version on screen has been
-reviewed. It has a status line with the state and the reviewers' faces, one
-sentence naming the reviewers, the [assessment scales](#assessment-scales)
-with each reviewer's term, and links to read the reviews, see the review
-history on GitHub, open **Details** and write a review. Details lists each
-reviewer's version, competing interests and recommendation.
+### The banner
 
 | State | When |
 |---|---|
@@ -83,64 +70,61 @@ reviewer's version, competing interests and recommendation.
 | Reviews apply to v1.0 | Reviews exist, but none of this version. |
 | Not taking new reviews | `open: false`. Earlier reviews are still shown. |
 
+Below the state, the banner names the reviewers and which version each
+reviewed, then shows each scale with every reviewer's answer. Its links read
+the reviews, open the review history on GitHub, and write a review.
+**Details** lists each reviewer's version, competing interests and
+recommendation.
+
 Versions are compared without a leading `v`, so `v1.0` and `1.0` match. If
-the paper has no `version`, every review counts as a review of it. Reviews of
-another version are shown in grey and named as such in the text.
+the paper has no `version`, every review counts as a review of it.
 
-Until the review index answers, the banner says "Checking reviews…". If it
-can't be reached, it says "Review status unavailable".
+### What a review contains
 
-### Changing the wording
-
-Every reader-facing string can be changed under `opr: strings:`, by key.
-The keys and default text are in `STRINGS` at the top of
-[`review.js`](_extensions/opr/review.js). For example:
-
-```yaml
-opr:
-  repo: owner/name
-  strings:
-    stateUnreviewed: "Not reviewed yet"
-    writeReview: "Review this paper"
-```
-
-`{name}` placeholders are filled in, and `one||other` gives singular and
-plural forms. The banner's first render uses `bannerTitle`, `stateChecking`,
-`historyLink` and `writeReview`.
-
-## What a review contains
-
+- A term for each assessment scale the reviewer chooses to answer.
 - A recommendation: accept, minor revision, major revision, or reject.
-- A term for each [assessment scale](#assessment-scales) the reviewer
-  chose to answer.
 - A competing-interests declaration.
-- The review itself, written in Markdown.
+- The review itself, in Markdown.
 
 The paper's version, commit and render date are added automatically. Drafts
-are saved in the reader's browser until they submit, so nothing is lost if
-they close the page.
+are saved in the reader's browser until they submit.
 
-Optionally, copy [`templates/opr-labels.yml`](templates/opr-labels.yml) into
-`.github/workflows/` to label each review discussion with its recommendation.
+## Options
+
+All options go under `opr:`. Only `repo` is required. To turn reviews off for
+one page, put `opr: false` in its front matter.
+
+| Option     | Default              | Purpose                                                  |
+|------------|----------------------|----------------------------------------------------------|
+| `repo`     | —                    | Repository (`owner/name`) where reviews are posted.      |
+| `version`  | document `version:`  | Paper version recorded with each review.                 |
+| `scales`   | `[soundness, contribution]` | Questions reviewers answer. See [Assessment scales](#assessment-scales). |
+| `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
+| `conduct`  | none                 | Link to your code of conduct. Reviewers confirm they have read it before posting. |
+| `guide`    | none                 | Link to your "how to review" guidance.                   |
+| `category` | `General`            | Discussion category for reviews (see below).             |
+| `strings`  | built in             | Replacement wording (see [Changing the wording](#changing-the-wording)). |
+| `repo-id`  | looked up on render  | Numeric repository id; set it to render offline.         |
+| `service`  | `https://opr.nectric.com.au` | Sign-in and review-index service.                |
+| `client-id`| the default App's    | Client ID of the GitHub App that `service` uses.         |
+
+A custom `category` must already exist under the repository's Discussions tab
+and let anyone start a discussion, so don't use an *Announcements*-type
+category.
 
 ## Assessment scales
 
-Each scale asks reviewers one question. They answer with one of a few
-defined terms, best first, or leave it as "Not assessed". Every scale is
-optional for the reviewer.
-
-By default, papers use `soundness` and `contribution`:
+Each scale asks one question, answered with one of a few defined terms, best
+first, or "Not assessed". The defaults, `soundness` and `contribution`, cover
+whether the paper is right and whether it matters. Add `openness` for papers
+with code and data:
 
 ```yaml
 opr:
-  repo: owner/name
   scales: [soundness, contribution, openness]
 ```
 
-We suggest adding `openness` for papers with code and data. Set
-`scales: []` to turn scales off.
-
-### Built-in scales
+Set `scales: []` to turn scales off.
 
 | Scale | Question | Terms, best first |
 |---|---|---|
@@ -151,17 +135,16 @@ We suggest adding `openness` for papers with code and data. Set
 | `elife-significance` | How significant are the findings? | Landmark, Fundamental, Important, Valuable, Useful |
 | `elife-evidence` | How strong is the support for the claims? | Exceptional, Compelling, Convincing, Solid, Incomplete, Inadequate |
 
-Each term has a one-line definition, shown on the review form. The
-`elife-` scales use eLife's terms. Their significance scale has no negative
-end.
+Each term has a one-line definition, shown on the review form. The `elife-`
+scales use eLife's terms; their significance scale has no negative end.
 
 ### Custom scales
 
-Custom scales sit alongside built-ins:
+Built-in scales mean the same thing on every paper, so prefer them. When you
+need your own, list it alongside the built-ins:
 
 ```yaml
 opr:
-  repo: owner/name
   scales:
     - soundness
     - id: practice
@@ -178,130 +161,115 @@ opr:
           means: Cannot be applied as described.
 ```
 
-Rules:
-
-- `id` is lowercase letters, digits and dashes, starting with a letter. It
-  must be unique and can't be a built-in name.
-- Ask one question, answerable from the paper and its materials.
-- Give 3 to 6 terms, best first, with a real negative end.
-- Give each term a `means`. It is optional, but reviewers see it when they
-  choose the term.
+- `id`: lowercase letters, digits and dashes, starting with a letter; unique,
+  and not a built-in name.
+- One question, answerable from the paper and its materials.
+- 3 to 6 terms, best first, with a real negative end. Give each a `means`.
 - "Not assessed" is added for you.
 
-A scale that breaks these rules is left out, with a warning when you
-render.
-
-Each review stores the term's label, its rank and the scale's length. So
-editing the scales later never changes old reviews. Built-in scales mean
-the same thing on every paper; custom ones don't, so prefer the built-ins.
+A scale that breaks these rules is left out, with a warning when you render.
+Each review stores its term's label and rank, so editing scales later never
+changes old reviews.
 
 ## Moderation
 
-Set `conduct:` to your code of conduct (for example your repository's
-`CODE_OF_CONDUCT.md`) so reviewers agree to it before posting.
+Set `conduct:` so reviewers agree to your code of conduct before posting.
 
-To **hide** a review, on the review's GitHub discussion:
+To **hide** a review, on its GitHub discussion:
 
-1. Add the label `opr-hidden`. Create it first under Issues → Labels.
-2. Post a comment that starts with the reason, then a sentence explaining it:
+1. Add the label `opr-hidden` (create it first under Issues → Labels).
+2. Post a new top-level comment giving the reason, then a sentence explaining it:
 
    ```
    <!-- quarto-opr-hidden {"reason":"conduct"} -->
    This review makes personal remarks about the authors.
    ```
 
-The reason is one of `conduct` (abuse, harassment, discrimination), `spam`
-or `off-topic`. Disagreeing with a review is not a reason. Only comments by
-the repository's owner, members and collaborators count; the latest one
-wins. Post it as a new comment, not a reply to another comment, and among
-the discussion's latest 1,000 comments. Without one, the review is still
-hidden, as "no reason given".
+The reason is `conduct` (abuse, harassment, discrimination), `spam` or
+`off-topic`. Disagreeing with a review is not a reason. Only comments by the
+repository's owner, members and collaborators count, and the latest wins.
+Without one, the review is hidden with "no reason given".
 
-A hidden review is not counted or shown with the others. The banner says
-how many were hidden and why ("1 review hidden by the authors: code of
-conduct"), and readers can still open them, except spam,
-which only links to GitHub. To **unhide** a review, remove the label.
-Changes can take up to 5 minutes to show.
+The banner then says how many reviews were hidden and why ("1 review hidden by
+the authors: code of conduct"). Readers can still open them, except spam,
+which only links to GitHub. Remove the label to unhide. Changes take up to 5
+minutes to show.
 
-To stop someone reviewing again:
-
-- **Named reviewers:** block them from your account or organisation on
-  GitHub.
-- **Protected reviewers:** add their reviewer id to `blocked` in
-  `.github/peer-review.json`. The id is the `rid` in the hidden metadata at
-  the top of the review's discussion (edit the discussion to see it).
-
-  ```json
-  { "origins": ["https://owner.github.io"],
-    "protected": { "allow": true },
-    "blocked": ["3f9a…the full 64-character rid…"] }
-  ```
-
-  The service then refuses that account on this repository, without anyone
-  learning who it is.
+To stop someone reviewing again, block a named reviewer on GitHub. For a
+protected reviewer, add their reviewer id to `blocked` (below). The id is the
+`rid` in the hidden metadata at the top of their discussion (edit the
+discussion to see it).
 
 ## Protected identity
 
-Reviews are posted under the reviewer's GitHub account. You can also let
-reviewers **protect their identity**: their review is then posted by the
-Open Peer Review app and shown as "Protected reviewer · a3f9c2". Turn it on
-in `.github/peer-review.json`:
+Reviewers can be offered **"Protect my identity"**. Their review is then
+posted by the Open Peer Review app and shown as "Protected reviewer · a3f9c2".
+Turn it on in `.github/peer-review.json`:
 
 ```json
 { "origins": ["https://owner.github.io"],
-  "protected": { "allow": true, "minAccountAgeDays": 180 } }
+  "protected": { "allow": true, "minAccountAgeDays": 180 },
+  "blocked": [] }
 ```
 
 | Key | Default | |
 |---|---|---|
 | `protected.allow` | `false` | Offer "Protect my identity" on the review form. |
-| `protected.minAccountAgeDays` | `90` | How old a GitHub account must be to post a protected review. Old accounts make throwaway reviewers costly. |
-| `blocked` | `[]` | Reviewer ids refused protected reviews (see Moderation). |
+| `protected.minAccountAgeDays` | `90` | Minimum GitHub account age, so throwaway reviewers are costly. |
+| `blocked` | `[]` | Full 64-character reviewer ids refused on this repository. |
 
-What it does and does not do:
+- The reviewer still signs in with GitHub. Each account gets one review per
+  paper, protected or named.
+- Reviewer ids differ between repositories, so protected reviews can't be
+  linked across projects.
+- It is protected, not anonymous: whoever runs the service could find out who
+  wrote a review.
+- A protected review can only be edited from the paper's page. Reviews edited
+  by anyone other than their author are flagged.
 
-- The reviewer still signs in with GitHub, and the service checks their
-  account. Each account gets one review per paper, protected or named.
-- The reviewer id is different in every repository, so protected reviews
-  can't be linked across projects.
-- It is protected, not anonymous: whoever runs the service could find out
-  who wrote a review.
-- The reviewer can only edit a protected review from the paper's page, not
-  on GitHub.
-- Maintainers can edit any discussion. Reviews edited by someone other than
-  their author are flagged.
+## Changing the wording
+
+Every reader-facing string can be replaced under `opr: strings:`. The keys and
+defaults are in `STRINGS` at the top of
+[`review.js`](_extensions/opr/review.js):
+
+```yaml
+opr:
+  strings:
+    stateUnreviewed: "Not reviewed yet"
+    writeReview: "Review this paper"
+```
+
+`{name}` placeholders are filled in, and `one||other` gives singular and
+plural forms.
 
 ## Troubleshooting
 
-- **Sign-in fails or returns to the wrong page.** Check the site's address is
-  listed in `.github/peer-review.json`. List only the scheme and host (and
-  port), with no path, e.g. `https://owner.github.io`. Changes can take up to
-  5 minutes to apply.
-- **Testing with `quarto preview`.** Preview on a fixed port
-  (`quarto preview --port 4200`) and add `http://localhost:4200` to
-  `origins`. Plain `http:` is only accepted for `localhost` and `127.0.0.1`.
-- **Rendering offline, or hitting GitHub rate limits.** Set `repo-id:` (the
-  `id` from `https://api.github.com/repos/OWNER/NAME`, or from the
-  configurator) so the render doesn't need to look it up.
+- **Sign-in fails or returns to the wrong page.** List the site's address in
+  `.github/peer-review.json` as scheme and host only (and port), e.g.
+  `https://owner.github.io`. Changes take up to 5 minutes.
+- **Testing with `quarto preview`.** Use a fixed port
+  (`quarto preview --port 4200`) and add `http://localhost:4200` to `origins`.
+  Plain `http:` is only accepted for `localhost` and `127.0.0.1`.
+- **Rendering offline, or GitHub rate limits.** Set `repo-id:` (the `id` from
+  `https://api.github.com/repos/OWNER/NAME`, or from the configurator).
 - **Readers asked to sign in again.** Sign-ins last 8 hours. Signing back in
   is usually automatic, and drafts are kept.
+- **Banner says "Review status unavailable".** The review index couldn't be
+  reached; reload later.
+- **Label reviews by recommendation.** Copy
+  [`templates/opr-labels.yml`](templates/opr-labels.yml) into
+  `.github/workflows/`.
 
 ## How it works
 
-Most of the extension runs in the reader's browser, talking directly to the
-GitHub API. A small service (`service:`, default `https://opr.nectric.com.au`)
-does the two things a static site can't, both with the Open Peer Review GitHub App:
-
-- **Sign-in.** Completing GitHub sign-in needs the App's secret. The service
-  only returns sign-ins to origins listed in `.github/peer-review.json`, and
-  the token it hands the page reaches only that one repository.
-- **Review index.** The reviews the banner summarises, read with the App's
-  installation on the repository so it works for readers who aren't signed in.
-- **Protected reviews.** Posted with the App's installation, so the reviewer
-  isn't named.
-
-To host your own, see [`server/README.md`](server/README.md), then set
-`service:` and `client-id:` (your App's client ID) under `opr:`.
+The extension runs in the reader's browser and talks to the GitHub API. A
+small stateless service (`service:`) does what a static site can't, using the
+Open Peer Review GitHub App: completing sign-in (only for origins listed in
+`peer-review.json`, with a token limited to that repository), serving the
+review index the banner reads, and posting protected reviews. To host your
+own, see [`server/README.md`](server/README.md) and set `service:` and
+`client-id:`.
 
 ## Development
 
@@ -309,3 +277,6 @@ To host your own, see [`server/README.md`](server/README.md), then set
 cd example && quarto render     # example/_extensions links to ../_extensions
 cd server && npm install && npm test && npm run dev
 ```
+
+The filter is `_extensions/opr/opr.lua`; the banner and review form are
+`review.js` and `review.css` alongside it.
