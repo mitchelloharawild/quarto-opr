@@ -744,6 +744,43 @@ body.quarto-dark .rv-rec-pill[data-rec="reject"] { background: #7f1d1d; color: #
 .rv-avatar-protected svg { display: block; width: 78%; height: 78%; }
 .rv-banner-avatars > .rv-avatar-protected { display: inline-flex; background: var(--rv-banner-line); color: var(--rv-banner-faint); }
 
+/* Hidden by the authors: collapsed at the end of the list */
+.rv-hidden-list { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1.1rem; padding-top: 0.85rem; border-top: 1px dashed var(--rv-p-border); }
+.rv-hidden-title { margin: 0; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--rv-p-muted); }
+.rv-hidden-item { gap: 0.5rem; padding: 0.65rem 0.8rem; background: var(--rv-p-subtle); box-shadow: none; }
+.rv-hidden-head { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-size: 0.8125rem; }
+.rv-hidden-who { font-weight: 600; color: var(--rv-p-fg); }
+.rv-hidden-reason {
+  margin-left: auto;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--rv-p-border);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--rv-p-muted);
+  white-space: nowrap;
+}
+.rv-hidden-note { font-size: 0.8125rem; color: var(--rv-p-muted); line-height: 1.5; }
+.rv-hidden-note > :last-child { margin-bottom: 0; }
+.rv-hidden-details > summary { cursor: pointer; font-size: 0.8125rem; font-weight: 600; color: var(--rv-p-accent); }
+.rv-hidden-details[open] > summary { margin-bottom: 0.5rem; }
+.rv-hidden-details .rv-review-note { padding-top: 0.5rem; }
+.rv-hidden-item .rv-review-card-foot { padding-top: 0.35rem; }
+
+.rv-banner-hidden { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0.45rem 0 0; font-size: 0.8125rem; }
+.rv-banner-hidden-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--rv-banner-faint);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  cursor: pointer;
+}
+.rv-banner-hidden-link:hover { color: var(--rv-accent); }
+.rv-banner-hidden-link:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 2px; }
+
 .rv-review-edited {
   display: flex;
   align-items: center;
@@ -1181,6 +1218,12 @@ a.rv-thread-author:hover { color: var(--rv-p-accent); text-decoration: underline
 .rv-protect-points { margin: 0; padding-left: 1.1rem; font-size: 0.8125rem; color: var(--rv-p-muted); line-height: 1.45; }
 .rv-protect-points li[hidden] { display: none; }
 .rv-protect .rv-field-hint[hidden] { display: none; }
+
+/* Code of conduct (footer) */
+.rv-conduct[hidden] { display: none; }
+.rv-conduct { gap: 0.2rem; font-size: 0.8125rem; }
+.rv-conduct .rv-check { min-height: 28px; }
+.rv-conduct a { color: var(--rv-p-accent); font-weight: 500; }
 .rv-protect input:disabled + span { opacity: 0.75; }
 
 /* ---- Preview Tab ---------------------------------------------------------- */

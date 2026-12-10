@@ -113,6 +113,8 @@ local function config(meta)
     clientId = text(r["client-id"]) or DEFAULT_CLIENT_ID,
     open = open,
     guide = text(r.guide),
+    -- A code of conduct reviewers confirm they have read before posting.
+    conduct = text(r.conduct),
     strings = next(strings) and strings or nil,
     paper = {
       title = text(meta.title) or text(meta.pagetitle) or "",

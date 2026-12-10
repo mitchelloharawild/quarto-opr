@@ -153,6 +153,18 @@
     errProtNamed: "You already have a review of this paper under your GitHub account. Each account gets one review: edit that one instead.",
     errProtUnavailable: "The review service does not offer protected reviews.",
     editedByOther: "Edited by someone other than the reviewer",
+    hiddenBanner: "{n} review hidden by the authors: {reason}||{n} reviews hidden by the authors: {reason}",
+    hiddenTitle: "Hidden by the authors",
+    hiddenCount: "{n} hidden",
+    hiddenReason_conduct: "code of conduct",
+    hiddenReason_spam: "spam",
+    hiddenReason_offtopic: "off-topic",
+    hiddenReason_none: "no reason given",
+    hiddenShow: "Show the review",
+    hiddenSpam: "Hidden as spam. It is still on GitHub.",
+    conductCheck: "I have read the {link}",
+    conductLink: "code of conduct",
+    errConduct: "Confirm that you have read the code of conduct.",
   };
 
   var RECS = ["accept", "minor", "major", "reject"];
@@ -373,7 +385,7 @@
     if (!edgeToggle) return;
     var open = isSidebarOpen();
     var reviewCount = reviews ? reviews.count : 0;
-    var hasAnything = canWrite() || reviewCount > 0;
+    var hasAnything = canWrite() || reviewCount > 0 || !!(reviews && reviews.hidden.length);
     edgeToggle.hidden = open || !hasAnything;
     edgeToggle.setAttribute("aria-expanded", open ? "true" : "false");
 
@@ -457,6 +469,7 @@
   var bodiesFetchedFromGh = false;
   var reviewsFromGitHub = false;
   var reviewPolicy = null; // from the index: {protected: {allow, minAccountAgeDays}}
+  var indexLoaded = false;
 
   // Extracts `[¶ Label](...#rv-id)` blockquotes from legacy single-editor reviews for View mode.
   function parseLegacyViewComments(raw) {
@@ -535,13 +548,33 @@
     };
   }
 
-  function setReviewsData(list, count) {
+  var HIDDEN_REASONS = { conduct: "conduct", spam: "spam", "off-topic": "offtopic", none: "none" };
+
+  // Reviews the authors hid: never counted or drawn as reviewers, listed apart.
+  function normalizeHidden(h) {
+    var prot = !!h.protected && !!h.code;
+    return {
+      protected: prot,
+      code: prot ? String(h.code) : "",
+      login: prot ? "" : String(h.login || ""),
+      avatar: "",
+      url: h.url || "",
+      number: Number(h.number) || null,
+      reason: HIDDEN_REASONS[h.reason] ? h.reason : "none",
+      note: typeof h.note === "string" ? h.note : "",
+      body: typeof h.body === "string" && h.reason !== "spam" ? h.body : "",
+    };
+  }
+  function hiddenReasonLabel(reason) { return S["hiddenReason_" + (HIDDEN_REASONS[reason] || "none")]; }
+
+  function setReviewsData(list, count, hidden) {
     var normalized = (Array.isArray(list) ? list : [])
       .filter(function (r) { return r && (r.login || (r.protected && r.code)); })
       .map(normalizeSubmittedReview);
     reviews = {
       count: typeof count === "number" ? Math.max(count, normalized.length) : normalized.length,
       reviewers: normalized,
+      hidden: (Array.isArray(hidden) ? hidden : []).filter(function (h) { return h && (h.login || (h.protected && h.code)); }).map(normalizeHidden),
     };
     showReviews();
     if (isView()) {
@@ -573,7 +606,8 @@
         reviewPolicy = j.policy || null;
         updateProtectOption();
         if (!reviewsFromGitHub) {
-          setReviewsData(j.reviewers || [], Number(j.count) || 0);
+          indexLoaded = true;
+          setReviewsData(j.reviewers || [], Number(j.count) || 0, j.hidden || []);
         }
         maybeHydrateBodiesFromGitHub();
       })
@@ -588,11 +622,11 @@
   // worker index failed, returned 0 reviews (stale cache / unconfigured worker), or
   // omitted full review bodies.
   var QUERY_ALL_DISCUSSIONS = "query($o:String!,$n:String!){repository(owner:$o,name:$n){discussionCategories(first:50){nodes{id name slug}}}}";
-  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body comments{totalCount} author{__typename login avatarUrl} editor{login}}}}}";
+  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}} author{__typename login avatarUrl} editor{login}}}}}";
 
   function maybeHydrateBodiesFromGitHub() {
     if (bodiesFetchedFromGh || !signedIn()) return false;
-    var empty = !reviews || !reviews.reviewers.length;
+    var empty = !reviews || (!reviews.reviewers.length && !(indexLoaded && reviews.hidden.length));
     var needsBody = !empty && reviews.reviewers.some(function (r) { return !r.hasBody; });
     if (!empty && !needsBody) return false;
     bodiesFetchedFromGh = true;
@@ -617,6 +651,7 @@
         }
         var seen = {};
         var hydrated = [];
+        var hiddenList = [];
         (res.repository.discussions.nodes || []).forEach(function (n) {
           if (!n || !n.author || !n.author.login) return;
           var parsed = parseBody(n.body);
@@ -628,6 +663,15 @@
           if (seen[key]) return;
           seen[key] = true;
           var bare = function (x) { return String(x || "").replace(/\[bot\]$/i, "").toLowerCase(); };
+          var labels = (n.labels && n.labels.nodes) || [];
+          if (labels.some(function (l) { return l && String(l.name).toLowerCase() === "opr-hidden"; })) {
+            var why = hiddenReason((n.comments && n.comments.nodes) || []);
+            hiddenList.push({
+              protected: prot, code: prot ? m.rid.slice(0, 6) : "", login: n.author.login,
+              url: n.url, number: n.number, reason: why.reason, note: why.note, body: n.body || "",
+            });
+            return;
+          }
           hydrated.push({
             protected: prot,
             code: prot ? m.rid.slice(0, 6) : "",
@@ -645,9 +689,9 @@
             body: n.body || "",
           });
         });
-        if (hydrated.length) {
+        if (hydrated.length || hiddenList.length) {
           reviewsFromGitHub = true;
-          setReviewsData(hydrated, hydrated.length);
+          setReviewsData(hydrated, hydrated.length, hiddenList);
         } else if (isView()) {
           renderViewPanel();
         }
@@ -658,6 +702,22 @@
         if (isView()) renderViewPanel();
       });
     return true;
+  }
+
+  // As the service does it: the latest marker comment by the authors gives the reason.
+  function hiddenReason(comments) {
+    var list = comments.filter(Boolean).slice().sort(function (a, b) {
+      return (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0);
+    });
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (["OWNER", "MEMBER", "COLLABORATOR"].indexOf(c.authorAssociation) === -1 || typeof c.body !== "string") continue;
+      var m = /^\s*<!--\s*quarto-opr-hidden\s+(\{.*?\})\s*-->/.exec(c.body);
+      var reason = null;
+      try { reason = m && JSON.parse(m[1]).reason; } catch (e) { reason = null; }
+      if (reason && reason !== "none" && HIDDEN_REASONS[reason]) return { reason: reason, note: c.body.slice(m[0].length).trim() };
+    }
+    return { reason: "none", note: "" };
   }
 
   function addMyReview(disc, values) {
@@ -698,6 +758,7 @@
   }
 
   function showReviews() {
+    showHiddenInBanner();
     if (!reviews || !reviews.count) return;
     var list = reviews.reviewers;
     var shown = list.slice(0, 3);
@@ -733,6 +794,29 @@
         pill.setAttribute("data-state", "reviewed");
         pill.textContent = S.stateReviewed;
       }
+    });
+  }
+
+  // "1 review hidden by the authors: code of conduct", one line per reason.
+  function showHiddenInBanner() {
+    var byReason = {};
+    var order = [];
+    ((reviews && reviews.hidden) || []).forEach(function (h) {
+      if (!byReason[h.reason]) { byReason[h.reason] = 0; order.push(h.reason); }
+      byReason[h.reason]++;
+    });
+    document.querySelectorAll(".rv-banner").forEach(function (b) {
+      var old = b.querySelector(".rv-banner-hidden");
+      if (old) old.parentNode.removeChild(old);
+      if (!order.length) return;
+      var main = b.querySelector(".rv-banner-main") || b;
+      main.appendChild(el("p", { class: "rv-banner-hidden" }, order.map(function (reason) {
+        return el("button", {
+          type: "button",
+          class: "rv-banner-hidden-link",
+          onclick: function () { setMode("view", true); },
+        }, [fill(S.hiddenBanner, { n: byReason[reason], reason: hiddenReasonLabel(reason) })]);
+      })));
     });
   }
 
@@ -1859,6 +1943,57 @@
     return el("article", { class: "rv-review-card" }, children);
   }
 
+  function renderHiddenList(hidden) {
+    var items = hidden.map(function (h) {
+      var head = el("div", { class: "rv-hidden-head" }, [
+        reviewerAvatar("rv-thread-avatar", 20, h),
+        el("span", { class: "rv-hidden-who" }, [reviewerName(h)]),
+        el("span", { class: "rv-hidden-reason", "data-reason": h.reason }, [hiddenReasonLabel(h.reason)]),
+      ]);
+      var children = [head];
+      if (h.note) {
+        var note = el("div", { class: "rv-hidden-note markdown-body" });
+        renderLocalMarkdown(note, h.note, "");
+        children.push(note);
+      }
+      if (h.reason === "spam") {
+        children.push(el("p", { class: "rv-review-fallback" }, [S.hiddenSpam]));
+      } else if (h.body) {
+        // Built only when opened: a hidden review is not shown until asked for.
+        var details = el("details", { class: "rv-hidden-details" }, [el("summary", {}, [S.hiddenShow])]);
+        details.addEventListener("toggle", function () {
+          if (!details.open || details.dataset.built) return;
+          details.dataset.built = "1";
+          var parsed = parseBody(h.body);
+          var box = el("div", { class: "rv-review-body markdown-body" });
+          renderLocalMarkdown(box, parsed.text, "");
+          details.appendChild(box);
+          (parsed.comments || []).forEach(function (c) {
+            var nb = el("div", { class: "rv-note-body markdown-body" });
+            renderLocalMarkdown(nb, c.body, "");
+            details.appendChild(el("div", { class: "rv-review-note" }, [
+              el("span", { class: "rv-card-label" }, ["¶ " + c.label]),
+              nb,
+            ]));
+          });
+        });
+        children.push(details);
+      }
+      if (h.url) {
+        children.push(el("div", { class: "rv-review-card-foot" }, [
+          el("a", { class: "rv-review-gh-link", href: h.url, target: "_blank", rel: "noopener" }, [
+            h.number ? fill(S.viewDiscussion, { n: h.number }) : S.viewReadOnGitHub,
+            icon(ICON_EXTERNAL),
+          ]),
+        ]));
+      }
+      return el("article", { class: "rv-review-card rv-hidden-item", "data-reason": h.reason }, children);
+    });
+    return el("section", { class: "rv-hidden-list", "aria-label": S.hiddenTitle }, [
+      el("p", { class: "rv-hidden-title" }, [S.hiddenTitle + " (" + hidden.length + ")"]),
+    ].concat(items));
+  }
+
   function renderPassageThreadCard(g) {
     var jumpBtn = el("button", {
       type: "button",
@@ -1950,6 +2085,10 @@
       viewUI.allList.appendChild(listWrap);
     }
 
+    // Hidden reviews: collapsed, at the end, never counted.
+    var hidden = (reviews && reviews.hidden) || [];
+    if (hidden.length && !viewFilter) viewUI.allList.appendChild(renderHiddenList(hidden));
+
     // Pane 2: Grouped by passage
     viewUI.passagesEmpty.textContent = "";
     viewUI.passagesCards.textContent = "";
@@ -1977,6 +2116,7 @@
     RECS.forEach(function (k) {
       if (recCounts[k]) summaryBits.push(recCounts[k] + " " + S["rec_" + k]);
     });
+    if (hidden.length) summaryBits.push(fill(S.hiddenCount, { n: hidden.length }));
     setText(viewUI.footSummary, summaryBits.join(" · "));
 
     if (canWrite()) {
@@ -2027,6 +2167,8 @@
       form.rec.disabled = locked;
       form.coi.disabled = locked;
       form.coiText.disabled = locked;
+      if (form.conduct) form.conduct.disabled = locked;
+      if (form.conductField) form.conductField.hidden = locked;
       updateProtectOption();
       form.text.disabled = locked;
       form.cards.querySelectorAll("textarea.rv-card-input").forEach(function (ta) {
@@ -2254,6 +2396,20 @@
     f.count = el("span", { class: "rv-count" });
     f.error = el("p", { class: "rv-error", role: "alert", hidden: "" });
     f.storage = el("p", { class: "rv-error", role: "alert", hidden: "" }, [S.noStorage]);
+    if (config.conduct) {
+      var conductId = id("conduct");
+      var parts = String(S.conductCheck).split("{link}");
+      f.conduct = el("input", { type: "checkbox", id: conductId, required: "" });
+      f.conductErr = el("p", { id: id("err"), class: "rv-field-error", hidden: "" });
+      f.conductField = el("div", { class: "rv-field rv-conduct" }, [
+        el("label", { for: conductId, class: "rv-check" }, [f.conduct, el("span", {}, [
+          parts[0],
+          el("a", { href: config.conduct, target: "_blank", rel: "noopener" }, [S.conductLink]),
+          parts.length > 1 ? parts[1] : "",
+        ])]),
+        f.conductErr,
+      ]);
+    }
     f.submit = el("button", { type: "submit", class: "rv-tray-submit" }, [icon(ICON_GITHUB), el("span", {}, [S.submit])]);
     f.signInBtn = el("a", {
       class: "rv-tray-submit",
@@ -2279,6 +2435,7 @@
     var foot = el("div", { class: "rv-tray-foot rv-panel-foot" }, [
       el("div", { class: "rv-foot-stats" }, [f.count]),
       f.error,
+      f.conductField || null,
       f.submit,
       f.signInBtn,
       f.submittedActions,
@@ -2881,6 +3038,7 @@
   }
 
   function fieldError(input) {
+    if (input && input === form.conduct) return form.conductErr;
     return input === form.rec ? form.recErr : input === form.coiText ? form.coiErr : input === form.text ? form.textErr : null;
   }
   function setFieldError(input, msg) {
@@ -2920,8 +3078,12 @@
         bad.push({ field: firstTa || form.text, tab: firstTa ? "comments" : "summary" });
       }
     }
+    if (form.conduct && !form.conduct.checked) {
+      setFieldError(form.conduct, S.errConduct);
+      bad.push({ field: form.conduct, tab: null });
+    }
     if (bad.length) {
-      showView(bad[0].tab);
+      if (bad[0].tab) showView(bad[0].tab);
       if (bad[0].field) bad[0].field.focus();
     }
     return !bad.length;
