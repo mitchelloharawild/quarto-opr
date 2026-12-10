@@ -290,7 +290,6 @@
 
   // A neutral silhouette for protected reviewers: no remote image.
   var ICON_PERSON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="9" r="4.2"/><path d="M3.8 22c.6-4.6 4-7.4 8.2-7.4s7.6 2.8 8.2 7.4z"/></svg>';
-  var RID_RE = /^[0-9a-f]{64}$/;
 
   // ---- Assessment Scales ------------------------------------------------------
   // From the page config: [{id, label, question, terms: [{key, label, means}]}],
@@ -603,10 +602,7 @@
   // ---- Submitted Reviews Index & Multi-User Normalization ---------------------
   var reviews = null;
   var reviewsLoading = false;
-  var bodiesFetchedFromGh = false;
-  var reviewsFromGitHub = false;
   var reviewPolicy = null; // from the index: {protected: {allow, minAccountAgeDays}}
-  var indexLoaded = false;
 
   // Extracts `[¶ Label](...#rv-id)` blockquotes from legacy single-editor reviews for View mode.
   function parseLegacyViewComments(raw) {
@@ -730,10 +726,7 @@
       setReviewsData(config.reviews, config.reviews.length);
       return;
     }
-    if (!config.service || !window.fetch) {
-      if (!maybeHydrateBodiesFromGitHub()) reviewsUnavailable();
-      return;
-    }
+    if (!config.service || !window.fetch) return reviewsUnavailable();
     reviewsLoading = true;
     if (isView()) renderViewPanel();
     var q = "?repo=" + encodeURIComponent(repoName()) + "&file=" + encodeURIComponent(paper().file || "")
@@ -744,129 +737,14 @@
         reviewsLoading = false;
         reviewPolicy = j.policy || null;
         updateProtectOption();
-        if (!reviewsFromGitHub) {
-          indexLoaded = true;
-          setReviewsData(j.reviewers || [], Number(j.count) || 0, j.hidden || []);
-        }
-        maybeHydrateBodiesFromGitHub();
+        setReviewsData(j.reviewers || [], Number(j.count) || 0, j.hidden || []);
       })
       .catch(function (e) {
         reviewsLoading = false;
         if (window.console) console.info("quarto-opr: no review index", e);
         reviewsUnavailable();
-        if (!maybeHydrateBodiesFromGitHub() && isView()) renderViewPanel();
-      });
-  }
-
-  // When signed in, fetch all paper reviews directly from GitHub Discussions if the
-  // worker index failed, returned 0 reviews (stale cache / unconfigured worker), or
-  // omitted full review bodies.
-  var QUERY_ALL_DISCUSSIONS = "query($o:String!,$n:String!){repository(owner:$o,name:$n){discussionCategories(first:50){nodes{id name slug}}}}";
-  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body authorAssociation labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}} author{__typename login avatarUrl} editor{login}}}}}";
-
-  var OWN_ASSOCIATIONS = ["OWNER", "COLLABORATOR"];
-
-  function maybeHydrateBodiesFromGitHub() {
-    if (bodiesFetchedFromGh || !signedIn()) return false;
-    var empty = !reviews || (!reviews.reviewers.length && !(indexLoaded && reviews.hidden.length));
-    var needsBody = !empty && reviews.reviewers.some(function (r) { return !r.hasBody; });
-    if (!empty && !needsBody) return false;
-    bodiesFetchedFromGh = true;
-    if (empty) {
-      reviewsLoading = true;
-      if (isView()) renderViewPanel();
-    }
-    var parts = repoName().split("/");
-    var want = category().toLowerCase();
-    gql(QUERY_ALL_DISCUSSIONS, { o: parts[0], n: parts[1] })
-      .then(function (res) {
-        var nodes = (res.repository && res.repository.discussionCategories && res.repository.discussionCategories.nodes) || [];
-        var cat = nodes.filter(function (c) { return c.name.toLowerCase() === want || c.slug.toLowerCase() === want; })[0];
-        if (!cat) return null;
-        return gql(QUERY_CAT_DISCUSSIONS, { o: parts[0], n: parts[1], c: cat.id });
-      })
-      .then(function (res) {
-        reviewsLoading = false;
-        if (!res || !res.repository || !res.repository.discussions) {
-          reviewsUnavailable();
-          if (isView()) renderViewPanel();
-          return;
-        }
-        var seen = {};
-        var hydrated = [];
-        var hiddenList = [];
-        (res.repository.discussions.nodes || []).forEach(function (n) {
-          if (!n || !n.author || !n.author.login) return;
-          var parsed = parseBody(n.body);
-          if (!isThisPaper(parsed.meta)) return;
-          // Protected reviews are posted by the App (a bot); the service checks which one.
-          var m = parsed.meta;
-          var prot = m.protected === true && RID_RE.test(String(m.rid || "")) && n.author.__typename === "Bot";
-          // The authors' own reviews don't count. The service checks write access;
-          // here the discussion's author association is all there is.
-          if (!prot && OWN_ASSOCIATIONS.indexOf(n.authorAssociation) !== -1) return;
-          var key = prot ? "rid:" + m.rid : n.author.login.toLowerCase();
-          if (seen[key]) return;
-          seen[key] = true;
-          var bare = function (x) { return String(x || "").replace(/\[bot\]$/i, "").toLowerCase(); };
-          var labels = (n.labels && n.labels.nodes) || [];
-          if (labels.some(function (l) { return l && String(l.name).toLowerCase() === "opr-hidden"; })) {
-            var why = hiddenReason((n.comments && n.comments.nodes) || []);
-            hiddenList.push({
-              protected: prot, code: prot ? m.rid.slice(0, 6) : "", login: n.author.login,
-              url: n.url, number: n.number, reason: why.reason, note: why.note, body: n.body || "",
-            });
-            return;
-          }
-          hydrated.push({
-            protected: prot,
-            code: prot ? m.rid.slice(0, 6) : "",
-            login: n.author.login,
-            avatar: n.author.avatarUrl,
-            editedByOther: !!(n.editor && n.editor.login && bare(n.editor.login) !== bare(n.author.login)),
-            url: n.url,
-            number: n.number,
-            recommendation: parsed.meta.recommendation || null,
-            assessment: parsed.meta.assessment || null,
-            coi: !!parsed.meta.coi,
-            coiText: parsed.meta.coiText || "",
-            version: parsed.meta.version || null,
-            updated: n.updatedAt || n.createdAt || "",
-            replies: Number(n.comments && n.comments.totalCount) || 0,
-            body: n.body || "",
-          });
-        });
-        if (hydrated.length || hiddenList.length) {
-          reviewsFromGitHub = true;
-          setReviewsData(hydrated, hydrated.length, hiddenList);
-        } else {
-          reviewsUnavailable();
-          if (isView()) renderViewPanel();
-        }
-      })
-      .catch(function (e) {
-        reviewsLoading = false;
-        reviewsUnavailable();
-        if (e && e.signin) return lostAuth();
         if (isView()) renderViewPanel();
       });
-    return true;
-  }
-
-  // As the service does it: the latest marker comment by the authors gives the reason.
-  function hiddenReason(comments) {
-    var list = comments.filter(Boolean).slice().sort(function (a, b) {
-      return (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0);
-    });
-    for (var i = 0; i < list.length; i++) {
-      var c = list[i];
-      if (["OWNER", "MEMBER", "COLLABORATOR"].indexOf(c.authorAssociation) === -1 || typeof c.body !== "string") continue;
-      var m = /^\s*<!--\s*quarto-opr-hidden\s+(\{.*?\})\s*-->/.exec(c.body);
-      var reason = null;
-      try { reason = m && JSON.parse(m[1]).reason; } catch (e) { reason = null; }
-      if (reason && reason !== "none" && HIDDEN_REASONS[reason]) return { reason: reason, note: c.body.slice(m[0].length).trim() };
-    }
-    return { reason: "none", note: "" };
   }
 
   function addMyReview(disc, values) {
@@ -2113,7 +1991,6 @@
         viewUI = buildViewUI();
         panelChrome.viewHost.appendChild(viewUI.shell);
       }
-      maybeHydrateBodiesFromGitHub();
       renderViewPanel();
     } else if (isWrite()) {
       if (!form) {
@@ -4155,7 +4032,6 @@
     ensureEdgeToggle();
     fetchReviews();
     signingIn.then(function (fresh) {
-      if (signedIn()) maybeHydrateBodiesFromGitHub();
       var startMode = initialMode(fresh || !!signInError);
       if (startMode !== "hidden") setMode(startMode, fresh || !!signInError);
     });
