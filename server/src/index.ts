@@ -401,6 +401,27 @@ function readMeta(body: unknown): Record<string, any> | undefined {
 }
 
 /** The App's slug, which is its bot's login. */
+export type Assessment = Record<string, { term: string; label: string; rank: number; of: number }>;
+const SCALE_ID_RE = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * A review's `assessment`: scale id -> the term chosen, its label, its 0-based
+ * rank (best first) and the scale's length. Malformed entries are left out;
+ * undefined when none is left.
+ */
+export function readAssessment(a: unknown): Assessment | undefined {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return undefined;
+  const out: Assessment = {};
+  for (const [id, x] of Object.entries(a as Record<string, any>)) {
+    if (!SCALE_ID_RE.test(id) || !x || typeof x !== 'object') continue;
+    const { term, label, rank, of } = x;
+    if (typeof term !== 'string' || !term || typeof label !== 'string' || !label) continue;
+    if (!Number.isInteger(of) || of < 3 || of > 6 || !Number.isInteger(rank) || rank < 0 || rank >= of) continue;
+    out[id] = { term, label, rank, of };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 async function appSlug(env: Env): Promise<string> {
   const hit = appSlugCache.get('slug');
   if (hit) return hit;
@@ -634,11 +655,13 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
       continue;
     }
     const editor = n.editor?.login;
+    const assessment = readAssessment(meta.assessment);
     reviewers.push({
       ...who,
       url: n.url,
       number: n.number,
       recommendation: meta.recommendation ?? null,
+      ...(assessment ? { assessment } : {}),
       coi: !!meta.coi,
       coiText: typeof meta.coiText === 'string' ? meta.coiText : '',
       version: meta.version ?? null,

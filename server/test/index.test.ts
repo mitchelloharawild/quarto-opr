@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DISCUSSIONS, handle, hiddenReason, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
+import { MAX_DISCUSSIONS, handle, hiddenReason, parseOrigins, parsePolicy, readAssessment, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
 
 const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
@@ -250,6 +250,50 @@ test('reviews: counts, dedupes per author and filters by file', async () => {
   assert.equal(calls.length, n);
 });
 
+const SOUND = { term: 'convincing', label: 'Convincing', rank: 1, of: 5 };
+
+test('reviews: assessments pass through, and reviews without one have none', async () => {
+  ghMock([
+    node(3, 'ann', meta('paper.qmd', 'minor', { assessment: { soundness: SOUND, 'elife-evidence': { term: 'solid', label: 'Solid', rank: 3, of: 6 } } })),
+    node(2, 'bob', meta('paper.qmd', 'major', { assessment: { soundness: { ...SOUND, rank: 7 } } })),
+    node(1, 'cy', meta('paper.qmd')),
+  ]);
+  const j: any = await (await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')).json();
+  assert.deepEqual(j.reviewers.map((x: any) => x.login), ['ann', 'bob', 'cy']);
+  assert.deepEqual(j.reviewers[0].assessment, { soundness: SOUND, 'elife-evidence': { term: 'solid', label: 'Solid', rank: 3, of: 6 } });
+  // nothing valid left, or nothing given: no assessment at all
+  assert.equal('assessment' in j.reviewers[1], false);
+  assert.equal('assessment' in j.reviewers[2], false);
+});
+
+test('assessment: malformed entries are dropped', () => {
+  for (const bad of [null, 'soundness', [SOUND], 3]) assert.equal(readAssessment(bad), undefined);
+  const got = readAssessment({
+    soundness: SOUND,
+    'Bad Id': SOUND,
+    '1st': SOUND,
+    none: null,
+    text: 'convincing',
+    'no-term': { label: 'X', rank: 0, of: 3 },
+    'empty-term': { ...SOUND, term: '' },
+    'num-term': { ...SOUND, term: 2 },
+    'num-label': { ...SOUND, label: 2 },
+    'str-rank': { ...SOUND, rank: '1' },
+    'frac-rank': { ...SOUND, rank: 1.5 },
+    'neg-rank': { ...SOUND, rank: -1 },
+    'rank-past-end': { ...SOUND, rank: 5 },
+    'of-2': { ...SOUND, rank: 0, of: 2 },
+    'of-7': { ...SOUND, of: 7 },
+    'last-of-3': { term: 'no', label: 'No', rank: 2, of: 3, extra: 'dropped' },
+    'first-of-6': { term: 'a', label: 'A', rank: 0, of: 6 },
+  });
+  assert.deepEqual(got, {
+    soundness: SOUND,
+    'last-of-3': { term: 'no', label: 'No', rank: 2, of: 3 },
+    'first-of-6': { term: 'a', label: 'A', rank: 0, of: 6 },
+  });
+});
+
 test('reviews: category not found is 404', async () => {
   ghMock([], { cats: [{ id: 'C2', name: 'Other', slug: 'other' }] });
   const r = await call('/reviews?repo=o/r&file=paper.qmd&category=Nope');
@@ -426,6 +470,18 @@ test('protected: creates with the App, marking the metadata and dropping client 
   // the user token only identifies the reader; GitHub is written to with the installation token
   assert.equal((calls.find((c) => c.url === 'https://api.github.com/user')!.init!.headers as any).Authorization, 'Bearer user-token');
   for (const c of calls.filter((c) => c.url.endsWith('/graphql'))) assert.equal((c.init!.headers as any).Authorization, 'Bearer it');
+});
+
+test('protected: the marker keeps the assessment', async () => {
+  protectedMock([]);
+  const assessment = { soundness: SOUND, contribution: { term: 'clear', label: 'Clear', rank: 1, of: 5 } };
+  assert.equal((await post({ body: pbody({ assessment }) })).status, 201);
+  const m = JSON.parse(/^<!-- quarto-opr (\{.*?\}) -->/.exec(mutations[0].input.body)![1]);
+  assert.deepEqual(m.assessment, assessment);
+  assert.equal(m.protected, true);
+  // and the index reads it back
+  const j: any = await (await pcall('/reviews?repo=o/r&file=paper.qmd&category=Reviews')).json();
+  assert.deepEqual(j.reviewers[0].assessment, assessment);
 });
 
 test('protected: updates the caller\'s review and posts the change note', async () => {
