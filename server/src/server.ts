@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import { createPrivateKey, randomBytes } from 'node:crypto';
 import { handle, type Env } from './index.ts';
 
-const MAX_BODY = 16 * 1024;
+// A protected review's body can be up to GitHub's 65,536 characters, as JSON.
+const MAX_BODY = 512 * 1024;
 
 function need(name: string): string {
   const v = process.env[name]?.trim();
@@ -61,7 +62,7 @@ const server = createServer(async (req, res) => {
       body = Buffer.concat(chunks).toString('utf8');
     }
     const headers = new Headers();
-    for (const h of ['origin', 'content-type']) {
+    for (const h of ['origin', 'content-type', 'authorization']) {
       const v = req.headers[h];
       if (typeof v === 'string') headers.set(h, v);
     }

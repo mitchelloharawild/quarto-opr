@@ -330,3 +330,177 @@ test('reviewer ids: stable per repository and user, different across both and ke
   const { createHmac } = await import('node:crypto');
   assert.equal(r, createHmac('sha256', 'key').update('opr-rid:v1:42:1001').digest('hex'));
 });
+
+// ---- protected reviews ----
+
+const RID_KEY = 'r'.repeat(32);
+const penv = { ...env, RID_KEY };
+const pcall = (path: string, init?: RequestInit, e: object = penv) => handle(new Request(S + path, init), e as typeof env);
+const ME = { id: 1001, login: 'ann', created_at: '2020-01-01T00:00:00Z' };
+const ridOf = (userId = ME.id, repoId = 42) => reviewerId(RID_KEY, repoId, userId);
+const BOT = { __typename: 'Bot', login: 'opr-app', avatarUrl: 'https://a/bot' };
+const user = (login: string, databaseId: number) => ({ __typename: 'User', login, avatarUrl: `https://a/${login}`, databaseId });
+const disc = (n: number, author: object, body: string, updatedAt = '2026-01-01T00:00:00Z', extra: object = {}) => ({
+  id: `D${n}`, number: n, url: `https://github.com/o/r/discussions/${n}`, createdAt: updatedAt, updatedAt, body, author, editor: null,
+  comments: { totalCount: 0, nodes: [] }, labels: { nodes: [] }, ...extra,
+});
+const POLICY = { origins: [PAGE], protected: { allow: true, minAccountAgeDays: 180 } };
+
+let mutations: { query: string; input: any }[] = [];
+function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | null; repoId?: number } = {}) {
+  mutations = [];
+  resetCaches();
+  mock({
+    [ORIGINS]: () => Response.json(opts.policy ?? POLICY),
+    'https://api.github.com/user': () => (opts.me === null ? Response.json({ message: 'Bad credentials' }, { status: 401 }) : Response.json(opts.me ?? ME)),
+    'https://api.github.com/repos/o/r/installation': () => Response.json({ id: 7 }),
+    'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
+    'https://api.github.com/app': () => Response.json({ slug: 'opr-app' }),
+    'https://api.github.com/graphql': (init) => {
+      const { query, variables } = JSON.parse(String(init!.body));
+      if (query.startsWith('mutation')) {
+        mutations.push({ query, input: variables.input });
+        if (query.includes('createDiscussion')) return Response.json({ data: { createDiscussion: { discussion: { id: 'D99', number: 99, url: 'https://github.com/o/r/discussions/99' } } } });
+        if (query.includes('updateDiscussion')) {
+          const n = Number(variables.input.discussionId.slice(1));
+          return Response.json({ data: { updateDiscussion: { discussion: { id: variables.input.discussionId, number: n, url: `https://github.com/o/r/discussions/${n}` } } } });
+        }
+        return Response.json({ data: { addDiscussionComment: { comment: { id: 'C1' } } } });
+      }
+      return Response.json({ data: { repository: { id: 'R1', databaseId: opts.repoId ?? 42, isPrivate: false, discussionCategories: { nodes: [{ id: 'C1', name: 'Reviews', slug: 'reviews' }] }, discussions: { nodes } } } });
+    },
+  });
+}
+const pbody = (extra: Record<string, unknown> = {}) => meta('paper.qmd', 'minor', extra);
+const post = (body: Record<string, unknown>, origin = PAGE, token = 'user-token') =>
+  pcall('/protected?repo=o/r', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ repo: 'o/r', category: 'Reviews', file: 'paper.qmd', title: 'Protected review: A paper', body: pbody(), ...body }),
+  });
+const getMine = (origin = PAGE) =>
+  pcall('/protected?repo=o/r&category=Reviews&file=paper.qmd', { headers: { Origin: origin, Authorization: 'Bearer user-token' } });
+
+test('protected: creates with the App, marking the metadata and dropping client fields', async () => {
+  protectedMock([]);
+  const r = await post({ body: pbody({ rid: 'f'.repeat(64), protected: false, login: 'ann' }) });
+  assert.equal(r.status, 201);
+  assert.equal(r.headers.get('access-control-allow-origin'), PAGE);
+  const j: any = await r.json();
+  const rid = await ridOf();
+  assert.equal(j.number, 99);
+  assert.equal(j.code, rid.slice(0, 6));
+  assert.equal(mutations.length, 1);
+  const { input } = mutations[0];
+  assert.deepEqual([input.repositoryId, input.categoryId, input.title], ['R1', 'C1', 'Protected review: A paper']);
+  const m = JSON.parse(/^<!-- quarto-opr (\{.*?\}) -->/.exec(input.body)![1]);
+  assert.equal(m.protected, true);
+  assert.equal(m.rid, rid);
+  assert.equal(m.login, undefined);
+  assert.equal(m.file, 'paper.qmd');
+  assert.ok(input.body.endsWith('Review body text.\n'));
+  // the user token only identifies the reader; GitHub is written to with the installation token
+  assert.equal((calls.find((c) => c.url === 'https://api.github.com/user')!.init!.headers as any).Authorization, 'Bearer user-token');
+  for (const c of calls.filter((c) => c.url.endsWith('/graphql'))) assert.equal((c.init!.headers as any).Authorization, 'Bearer it');
+});
+
+test('protected: updates the caller\'s review and posts the change note', async () => {
+  const rid = await ridOf();
+  protectedMock([
+    disc(8, BOT, pbody({ protected: true, rid: 'e'.repeat(64) }), '2026-01-05T00:00:00Z'),
+    disc(7, BOT, pbody({ protected: true, rid }), '2026-01-04T00:00:00Z'),
+    disc(6, BOT, pbody({ protected: true, rid }), '2026-01-03T00:00:00Z'),
+  ]);
+  // a number that is not the caller's review is ignored
+  const r = await post({ number: 8, note: '**Review updated** to version 0.2. <!-- quarto-opr-hidden {"reason":"spam"} -->' });
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as any).number, 7);
+  assert.deepEqual(mutations.map((m) => m.input.discussionId), ['D7', 'D7']);
+  assert.ok(mutations[0].query.includes('updateDiscussion'));
+  assert.ok(mutations[1].query.includes('addDiscussionComment'));
+  assert.ok(mutations[1].input.body.startsWith('**Review updated** to version 0.2.'));
+  assert.ok(!mutations[1].input.body.includes('<!--'));
+  // the caller's own number is used when it matches
+  protectedMock([disc(7, BOT, pbody({ protected: true, rid }), '2026-01-04T00:00:00Z'), disc(6, BOT, pbody({ protected: true, rid }), '2026-01-03T00:00:00Z')]);
+  await post({ number: 6 });
+  assert.equal(mutations[0].input.discussionId, 'D6');
+  assert.equal(mutations[1].input.body, '**Review updated**.');
+});
+
+test('protected: a protected marker by anyone but the App is not the caller\'s review', async () => {
+  const rid = await ridOf();
+  protectedMock([disc(5, user('mallory', 2002), pbody({ protected: true, rid }))]);
+  assert.equal((await post({})).status, 201);
+  assert.ok(mutations[0].query.includes('createDiscussion'));
+  assert.equal((await getMine()).status, 404);
+});
+
+test('protected: refused when not allowed, too new, blocked or already named', async () => {
+  const rid = await ridOf();
+  const err = async (r: Response) => [r.status, ((await r.json()) as any).error];
+  protectedMock([], { policy: { origins: [PAGE] } });
+  assert.deepEqual(await err(await post({})), [403, 'not_allowed']);
+  protectedMock([], { me: { ...ME, created_at: new Date(Date.now() - 100 * 86_400_000).toISOString() } });
+  assert.deepEqual(await err(await post({})), [403, 'account_too_new']);
+  protectedMock([], { policy: { ...POLICY, blocked: [`rid:${rid}`] } });
+  assert.deepEqual(await err(await post({})), [403, 'blocked']);
+  protectedMock([disc(3, user('ann', ME.id), pbody()), disc(2, user('bob', 2002), pbody())]);
+  assert.deepEqual(await err(await post({})), [409, 'named_review_exists']);
+  // a named review of another paper does not count
+  protectedMock([disc(3, user('ann', ME.id), meta('other.qmd'))]);
+  assert.equal((await post({})).status, 201);
+  assert.equal(mutations.length, 1);
+});
+
+test('protected: checks origin, token, inputs and RID_KEY', async () => {
+  protectedMock([]);
+  const evil = await post({}, 'https://evil.example');
+  assert.equal(evil.status, 403);
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+  assert.equal((await post({}, PAGE, '')).status, 401);
+  protectedMock([], { me: null });
+  assert.equal((await post({})).status, 401);
+  protectedMock([]);
+  for (const bad of [{ file: '../x.qmd' }, { category: '' + '\n' }, { title: '' }, { title: 'a\nb' }, { body: 'x'.repeat(65_537) }, { body: 'no metadata' }, { body: meta('other.qmd') }, { number: -1 }, { note: 3 }]) {
+    const r = await post(bad);
+    assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 80));
+    assert.equal(r.headers.get('access-control-allow-origin'), PAGE);
+  }
+  assert.equal(mutations.length, 0);
+  const noKey = await pcall('/protected?repo=o/r', { method: 'POST', headers: { Origin: PAGE, Authorization: 'Bearer t' }, body: JSON.stringify({ repo: 'o/r', file: 'paper.qmd' }) }, env);
+  assert.equal(noKey.status, 501);
+  assert.equal(noKey.headers.get('access-control-allow-origin'), PAGE);
+  // the query's repo, there for the preflight, must match the body's
+  const other = await pcall('/protected?repo=o/other', { method: 'POST', headers: { Origin: PAGE }, body: JSON.stringify({ repo: 'o/r' }) });
+  assert.equal(other.status, 400);
+});
+
+test('protected: GET returns the caller\'s own review, or 404', async () => {
+  const rid = await ridOf();
+  protectedMock([disc(4, BOT, pbody({ protected: true, rid: await ridOf(2002) })), disc(3, BOT, pbody({ protected: true, rid }))]);
+  const r = await getMine();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), PAGE);
+  const j: any = await r.json();
+  assert.deepEqual([j.id, j.number, j.code], ['D3', 3, rid.slice(0, 6)]);
+  assert.ok(j.body.includes('Review body text.'));
+  assert.equal(mutations.length, 0);
+  protectedMock([disc(4, BOT, pbody({ protected: true, rid: await ridOf(2002) }))]);
+  assert.equal((await getMine()).status, 404);
+  // the rid is per repository
+  protectedMock([disc(3, BOT, pbody({ protected: true, rid }))], { repoId: 43 });
+  assert.equal((await getMine()).status, 404);
+  assert.equal((await getMine('https://evil.example')).status, 403);
+});
+
+test('protected: preflight only for a listed origin', async () => {
+  protectedMock([]);
+  const ok = await pcall('/protected?repo=o/r&file=paper.qmd', { method: 'OPTIONS', headers: { Origin: PAGE } });
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get('access-control-allow-origin'), PAGE);
+  assert.ok(ok.headers.get('access-control-allow-headers')!.includes('Authorization'));
+  const evil = await pcall('/protected?repo=o/r', { method: 'OPTIONS', headers: { Origin: 'https://evil.example' } });
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+  const norepo = await pcall('/protected', { method: 'OPTIONS', headers: { Origin: PAGE } });
+  assert.equal(norepo.headers.get('access-control-allow-origin'), null);
+});

@@ -8,10 +8,13 @@
 //                     limited to that one repository: {access_token, expires_in}.
 //   GET  /reviews     public, cached review index for the banner.
 //   GET  /categories  repo id and discussion categories, for the configurator.
+//   GET  /protected   the caller's own protected review of a file (user token).
+//   POST /protected   create or update it; the App posts it, so the reviewer is
+//                     not named. Needs RID_KEY and the repo's permission.
 //   GET  /healthz
 //
-// Nothing is stored: tickets are signed, caches live in memory. Writing reviews
-// happens in the reader's browser against api.github.com with their own token.
+// Nothing is stored: tickets are signed, caches live in memory. Named reviews are
+// written in the reader's browser against api.github.com with their own token.
 
 export interface Env {
   GITHUB_APP_ID: string;
@@ -90,10 +93,11 @@ class Cache<V> {
 const policyCache = new Cache<Policy>();
 const reviewsCache = new Cache<string>();
 const tokens = new Cache<string>();
+const appSlugCache = new Cache<string>(1);
 
 /** Clear every cache (tests). */
 export function resetCaches() {
-  for (const c of [policyCache, reviewsCache, tokens]) c.map.clear();
+  for (const c of [policyCache, reviewsCache, tokens, appSlugCache]) c.map.clear();
 }
 
 // ---- allowed origins (.github/peer-review.json) ---------------------------------
@@ -378,37 +382,93 @@ async function installToken(env: Env, repo: string): Promise<string> {
   return t.token;
 }
 
-// ---- public review index (GET /reviews) ---------------------------------------------
+// ---- discussions ---------------------------------------------------------------------
 
 const META_RE = /^\s*<!--\s*quarto-(?:opr|reviewer)\s+(\{.*?\})\s*-->/;
+const MAX_BODY = 65_536; // GitHub's limit for a discussion body
+const MAX_TITLE = 256;
+const MAX_NOTE = 1_000;
 
-async function listReviews(env: Env, repo: string, category: string, file: string) {
-  const tok = await installToken(env, repo);
-  const [owner, name] = repo.split('/');
-  const q = (query: string, variables: object) => gh(tok, 'POST', '/graphql', { query, variables }).then((j) => {
+/** The metadata at the top of a review's body, or undefined. */
+function readMeta(body: unknown): Record<string, any> | undefined {
+  try {
+    const m = META_RE.exec(typeof body === 'string' ? body : '');
+    const j = m && JSON.parse(m[1]);
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The App's slug, which is its bot's login. */
+async function appSlug(env: Env): Promise<string> {
+  const hit = appSlugCache.get('slug');
+  if (hit) return hit;
+  const app = await gh(await appJwt(env), 'GET', '/app');
+  if (typeof app?.slug !== 'string' || !app.slug) throw new GhError(502, 'GET /app: no slug');
+  appSlugCache.set('slug', app.slug, 86_400_000);
+  return app.slug;
+}
+
+/** Whether a discussion was written by this App's bot. */
+const byApp = (author: any, slug: string) =>
+  author?.__typename === 'Bot' && typeof author.login === 'string' && author.login.replace(/\[bot\]$/i, '').toLowerCase() === slug.toLowerCase();
+
+/** A protected review: protected metadata with a valid rid, posted by the App. Anything else is named. */
+const isProtected = (n: any, meta: Record<string, any> | undefined, slug: string | undefined) =>
+  !!slug && meta?.protected === true && typeof meta.rid === 'string' && RID_RE.test(meta.rid) && byApp(n.author, slug);
+
+const gql = (tok: string, query: string, variables: object) =>
+  gh(tok, 'POST', '/graphql', { query, variables }).then((j) => {
     if (j.errors?.length) throw new GhError(j.errors.some((e: any) => e.type === 'NOT_FOUND') ? 404 : 502, String(j.errors[0].message));
     return j.data;
   });
-  const cats = await q('query($o:String!,$n:String!){repository(owner:$o,name:$n){isPrivate discussionCategories(first:50){nodes{id name slug}}}}', { o: owner, n: name });
-  // The index is public: never expose a private repository's reviews.
-  if (!cats.repository || cats.repository.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
+
+const DISCUSSION = 'id number url createdAt updatedAt body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
+
+interface Discussions {
+  repoNodeId: string;
+  repoId: number;
+  isPrivate: boolean;
+  categoryId: string;
+  nodes: any[]; // most recently updated first
+}
+
+/** The latest 100 discussions in a category, read with the App's installation token. */
+async function categoryDiscussions(tok: string, repo: string, category: string, extra = ''): Promise<Discussions> {
+  const [owner, name] = repo.split('/');
+  const cats = await gql(tok, 'query($o:String!,$n:String!){repository(owner:$o,name:$n){id databaseId isPrivate discussionCategories(first:50){nodes{id name slug}}}}', { o: owner, n: name });
+  const r = cats?.repository;
+  if (!r) throw new GhError(404, `${repo} not found`);
   const want = category.toLowerCase();
-  const cat = cats.repository?.discussionCategories?.nodes?.find((c: any) => c.name.toLowerCase() === want || c.slug.toLowerCase() === want);
+  const cat = r.discussionCategories?.nodes?.find((c: any) => c.name.toLowerCase() === want || c.slug.toLowerCase() === want);
   if (!cat) throw new GhError(404, `discussion category "${category}" not found in ${repo}`);
-  const d = await q(
-    'query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body comments{totalCount} author{login avatarUrl}}}}}',
+  const d = await gql(
+    tok,
+    `query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${DISCUSSION} ${extra}}}}}`,
     { o: owner, n: name, c: cat.id },
   );
+  const nodes = [...(d.repository?.discussions?.nodes ?? [])].filter(Boolean);
+  // Most recent first, whatever order GitHub returned (sort is stable).
+  nodes.sort((a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? '') || 0);
+  return { repoNodeId: r.id, repoId: Number(r.databaseId), isPrivate: !!r.isPrivate, categoryId: cat.id, nodes };
+}
+
+// ---- public review index (GET /reviews) ---------------------------------------------
+
+async function listReviews(env: Env, repo: string, category: string, file: string) {
+  const tok = await installToken(env, repo);
+  const found = await categoryDiscussions(tok, repo, category, 'comments{totalCount}');
+  // The index is public: never expose a private repository's reviews.
+  if (found.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
   const seen = new Set<string>();
   const reviewers: object[] = [];
-  for (const n of d.repository?.discussions?.nodes ?? []) {
-    let meta: any;
-    try {
-      const m = META_RE.exec(n.body ?? '');
-      meta = m && JSON.parse(m[1]);
-    } catch {}
-    if (!meta || meta.file !== file || !n.author?.login || seen.has(n.author.login)) continue;
-    seen.add(n.author.login);
+  for (const n of found.nodes) {
+    const meta = readMeta(n.body);
+    if (!meta || meta.file !== file || !n.author?.login) continue;
+    const key = n.author.login.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     reviewers.push({
       login: n.author.login,
       avatar: n.author.avatarUrl,
@@ -428,6 +488,151 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   return { count: reviewers.length, reviewers };
 }
 
+// ---- protected reviews (GET/POST /protected) ----------------------------------------
+//
+// A protected review is posted by the App, not the reviewer, so GitHub does not
+// show who wrote it. Its metadata carries the reviewer id (rid), which only this
+// service can compute, so it can find and update the reviewer's review, keep to
+// one review per account and refuse blocked reviewers, without storing anything.
+
+const userCors = (o: string) => ({
+  'Access-Control-Allow-Origin': o,
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '600',
+  Vary: 'Origin',
+});
+
+/** The client's body with its metadata marked protected by `rid`; undefined if it has none for `file`. */
+function protectedBody(body: string, file: string, rid: string): string | undefined {
+  const m = META_RE.exec(body);
+  const meta = m && readMeta(body);
+  if (!m || !meta || meta.file !== file) return undefined;
+  const { rid: _r, protected: _p, login: _l, ...rest } = meta;
+  const json = JSON.stringify({ ...rest, protected: true, rid }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `<!-- quarto-opr ${json} -->` + body.slice(m[0].length);
+}
+
+const reviewsKey = (repo: string, category: string, file: string) => `${repo.toLowerCase()}\n${category.toLowerCase()}\n${file}`;
+
+/** OPTIONS /protected?repo=…: CORS only for an origin the repository lists. */
+async function protectedPreflight(req: Request, url: URL): Promise<Response> {
+  const o = req.headers.get('Origin') ?? '';
+  const repo = url.searchParams.get('repo') ?? '';
+  const ok = !!o && REPO_RE.test(repo) && (await repoOrigins(repo)).includes(o);
+  return new Response(null, { status: 204, headers: ok ? userCors(o) : { Vary: 'Origin' } });
+}
+
+async function protectedReview(req: Request, url: URL, env: Env): Promise<Response> {
+  const post = req.method === 'POST';
+  let b: any = {};
+  if (post) {
+    try {
+      b = await req.json();
+    } catch {
+      b = undefined;
+    }
+    if (!b || typeof b !== 'object') return json(400, { error: 'invalid_request' });
+  }
+  const arg = (k: string) => (post ? b[k] : url.searchParams.get(k) ?? undefined);
+  const repo = arg('repo');
+  const q = url.searchParams.get('repo');
+  if (typeof repo !== 'string' || !REPO_RE.test(repo) || (q !== null && q.toLowerCase() !== repo.toLowerCase())) return json(400, { error: 'invalid_repo' });
+
+  // CORS, and so any answer at all, only for an origin the repository lists.
+  const o = req.headers.get('Origin') ?? '';
+  const policy = await repoPolicy(repo);
+  if (!o || !policy.origins.includes(o)) return json(403, { error: 'origin_not_declared' });
+  const h = userCors(o);
+  const fail = (status: number, error: string, extra: object = {}) => json(status, { error, ...extra }, h);
+  if (!env.RID_KEY) return fail(501, 'protected_unavailable');
+
+  const category = arg('category') || 'General';
+  const file = arg('file');
+  if (typeof category !== 'string' || !CAT_RE.test(category)) return fail(400, 'invalid_category');
+  if (typeof file !== 'string' || !file || file.length > 300 || !FILE_RE.test(file)) return fail(400, 'invalid_file');
+  const { title, body, number, note } = post ? b : ({} as any);
+  if (post) {
+    if (typeof title !== 'string' || !title.trim() || title.length > MAX_TITLE || /[\r\n]/.test(title)) return fail(400, 'invalid_title');
+    if (typeof body !== 'string' || body.length > MAX_BODY) return fail(400, 'invalid_body');
+    if (number !== undefined && number !== null && !(Number.isSafeInteger(number) && number > 0)) return fail(400, 'invalid_number');
+    if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > MAX_NOTE)) return fail(400, 'invalid_note');
+  }
+
+  // Who is asking: the reader's own token, as sign-in gave it to the page.
+  const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1];
+  if (!bearer) return fail(401, 'unauthorized');
+  let user: any;
+  try {
+    user = await gh(bearer, 'GET', '/user');
+  } catch (e) {
+    if (e instanceof GhError && (e.status === 401 || e.status === 403)) return fail(401, 'unauthorized');
+    console.error(`protected ${repo}: ${(e as Error).message}`);
+    return fail(502, 'github_unreachable');
+  }
+  if (!Number.isSafeInteger(user?.id) || user.id <= 0) return fail(401, 'unauthorized');
+
+  if (post) {
+    if (!policy.protected.allow) return fail(403, 'not_allowed');
+    const age = (Date.now() - Date.parse(user.created_at)) / 86_400_000;
+    if (!(age >= policy.protected.minAccountAgeDays)) return fail(403, 'account_too_new', { minAccountAgeDays: policy.protected.minAccountAgeDays });
+  }
+
+  try {
+    const tok = await installToken(env, repo);
+    const found = await categoryDiscussions(tok, repo, category);
+    if (!Number.isSafeInteger(found.repoId) || found.repoId <= 0) throw new GhError(502, `${repo}: no repository id`);
+    const rid = await reviewerId(env.RID_KEY, found.repoId, user.id);
+    const slug = await appSlug(env);
+    const reviews = found.nodes.map((n) => ({ n, meta: readMeta(n.body) })).filter((x) => x.meta?.file === file);
+    const mine = reviews.filter((x) => isProtected(x.n, x.meta, slug) && x.meta!.rid === rid).map((x) => x.n);
+
+    if (!post) {
+      const n = mine[0];
+      return n ? json(200, { id: n.id, number: n.number, url: n.url, body: n.body, updated: n.updatedAt, code: rid.slice(0, 6) }, h) : fail(404, 'not_found');
+    }
+
+    if (policy.blocked.includes(rid)) return fail(403, 'blocked');
+    // One review per account per paper: a named one already counts.
+    if (reviews.some((x) => !isProtected(x.n, x.meta, slug) && x.n.author?.databaseId === user.id)) return fail(409, 'named_review_exists');
+    const text = protectedBody(body, file, rid);
+    if (!text) return fail(400, 'invalid_body');
+
+    const target = (number && mine.find((n) => n.number === number)) || mine[0];
+    let disc: any;
+    if (target) {
+      const u = await gql(tok, 'mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}', {
+        input: { discussionId: target.id, title: title.trim(), body: text },
+      });
+      disc = u.updateDiscussion?.discussion ?? target;
+      // The change note the client posts for a named review; neutralised so it cannot pass for a marker.
+      const said = (typeof note === 'string' && note.trim()) || '**Review updated**.';
+      try {
+        await gql(tok, 'mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}', {
+          input: { discussionId: target.id, body: said.replace(/<!--/g, '&lt;!--') },
+        });
+      } catch (e) {
+        console.error(`protected ${repo}#${target.number}: change note not posted: ${(e as Error).message}`);
+      }
+    } else {
+      const c = await gql(tok, 'mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url}}}', {
+        input: { repositoryId: found.repoNodeId, categoryId: found.categoryId, title: title.trim(), body: text },
+      });
+      disc = c.createDiscussion?.discussion;
+      if (!disc) throw new GhError(502, 'createDiscussion returned nothing');
+    }
+    reviewsCache.delete(reviewsKey(repo, category, file));
+    return json(target ? 200 : 201, { id: disc.id, number: disc.number, url: disc.url, body: text, code: rid.slice(0, 6) }, h);
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) {
+      tokens.delete(repo.toLowerCase());
+      return fail(404, 'not_installed');
+    }
+    console.error(`protected ${repo}: ${(e as Error).message}`);
+    return fail(502, 'github_error');
+  }
+}
+
 const PUBLIC = { 'Access-Control-Allow-Origin': '*' };
 
 async function reviews(url: URL, env: Env): Promise<Response> {
@@ -437,7 +642,7 @@ async function reviews(url: URL, env: Env): Promise<Response> {
   if (!REPO_RE.test(repo)) return json(400, { error: 'invalid repo' }, PUBLIC);
   if (!file || file.length > 300 || !FILE_RE.test(file)) return json(400, { error: 'invalid file' }, PUBLIC);
   if (!CAT_RE.test(category)) return json(400, { error: 'invalid category' }, PUBLIC);
-  const key = `${repo.toLowerCase()}\n${category.toLowerCase()}\n${file}`;
+  const key = reviewsKey(repo, category, file);
   const ok = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300', ...PUBLIC } });
   const hit = reviewsCache.get(key);
   if (hit) return ok(hit);
@@ -496,6 +701,11 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         return await callback(url, env);
       case 'POST /token':
         return await token(req, url, env);
+      case 'GET /protected':
+      case 'POST /protected':
+        return await protectedReview(req, url, env);
+      case 'OPTIONS /protected':
+        return await protectedPreflight(req, url);
       case 'OPTIONS /token': {
         // Preflight grants nothing by itself: /token checks the origin against the ticket.
         const o = req.headers.get('Origin');
