@@ -53,6 +53,7 @@ All options go under `opr:`. Only `repo` is required.
 | `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
 | `guide`    | none                 | Link to your "how to review" guidance.                   |
 | `conduct`  | none                 | Link to your code of conduct. Reviewers must confirm they have read it before posting. |
+| `scales`   | `[soundness, contribution]` | Questions reviewers answer with a defined term. See [Assessment scales](#assessment-scales). |
 | `repo-id`  | looked up on render  | Numeric repository id; set it to render offline.         |
 | `service`  | `https://opr.nectric.com.au` | Service for sign-in and the review index.        |
 | `client-id`| the default App's    | Client ID of the GitHub App that `service` uses.         |
@@ -69,6 +70,8 @@ tab first. It must let anyone start a discussion, so don't use an
 ## What a review contains
 
 - A recommendation: accept, minor revision, major revision, or reject.
+- A term for each [assessment scale](#assessment-scales) the reviewer
+  chose to answer.
 - A competing-interests declaration.
 - The review itself, written in Markdown.
 
@@ -78,6 +81,78 @@ they close the page.
 
 Optionally, copy [`templates/opr-labels.yml`](templates/opr-labels.yml) into
 `.github/workflows/` to label each review discussion with its recommendation.
+
+## Assessment scales
+
+Each scale asks reviewers one question. They answer with one of a few
+defined terms, best first, or leave it as "Not assessed". Every scale is
+optional for the reviewer.
+
+By default, papers use `soundness` and `contribution`:
+
+```yaml
+opr:
+  repo: owner/name
+  scales: [soundness, contribution, openness]
+```
+
+We suggest adding `openness` for papers with code and data. Set
+`scales: []` to turn scales off.
+
+### Built-in scales
+
+| Scale | Question | Terms, best first |
+|---|---|---|
+| `soundness` | Do the data and analysis support the main claims, stated with appropriate certainty? | Compelling, Convincing, Solid, Incomplete, Inadequate |
+| `contribution` | What does it add, relative to existing work and to its own stated aims? | Substantial, Clear, Useful, Marginal, Not evident |
+| `openness` | Can others check and reuse the work? | Reproduced, Reproducible, Available, Partial, Closed |
+| `clarity` | Can a reader in the field follow it and apply it? | Exemplary, Clear, Adequate, Hard to follow, Unclear |
+| `elife-significance` | How significant are the findings? | Landmark, Fundamental, Important, Valuable, Useful |
+| `elife-evidence` | How strong is the support for the claims? | Exceptional, Compelling, Convincing, Solid, Incomplete, Inadequate |
+
+Each term has a one-line definition, shown on the review form. The
+`elife-` scales use eLife's terms. Their significance scale has no negative
+end.
+
+### Custom scales
+
+Custom scales sit alongside built-ins:
+
+```yaml
+opr:
+  repo: owner/name
+  scales:
+    - soundness
+    - id: practice
+      label: Use in practice
+      question: Could a forecaster apply this to their own data?
+      terms:
+        - term: Ready to use
+          means: Works as described on typical data, with code provided.
+        - term: Usable with care
+          means: Works, but needs tuning or expertise to apply.
+        - term: Promising
+          means: Not yet practical outside the paper's setting.
+        - term: Not usable
+          means: Cannot be applied as described.
+```
+
+Rules:
+
+- `id` is lowercase letters, digits and dashes, starting with a letter. It
+  must be unique and can't be a built-in name.
+- Ask one question, answerable from the paper and its materials.
+- Give 3 to 6 terms, best first, with a real negative end.
+- Give each term a `means`. It is optional, but reviewers see it when they
+  choose the term.
+- "Not assessed" is added for you.
+
+A scale that breaks these rules is left out, with a warning when you
+render.
+
+Each review stores the term's label, its rank and the scale's length. So
+editing the scales later never changes old reviews. Built-in scales mean
+the same thing on every paper; custom ones don't, so prefer the built-ins.
 
 ## Moderation
 
