@@ -57,7 +57,7 @@ ignores protected reviews closed as duplicates.
 ones by login and, with `RID_KEY`, by rid too, so a named and a protected
 review from one account count once: the one most recently edited or created. Comments, such as a hide comment, do not count as edits. It also lists reviews
 labelled `opr-hidden` under `hidden`, flags reviews edited by someone other
-than their author, and returns the repo's policy.
+than their author, and returns the repo's policy. If the App's name (from `GET /app`, remembered for a day) can't be looked up, the index leaves out reviews claiming to be protected and adds `"incomplete": true`, as it does past 2,000 discussions.
 
 ### peer-review.json
 

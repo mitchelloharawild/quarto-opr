@@ -722,3 +722,51 @@ test('reviews: a hide comment does not change which review wins', async () => {
   j = await index();
   assert.deepEqual([j.reviewers.map((r: any) => [r.number, r.protected]), j.hidden], [[[6, true]], []]);
 });
+
+// ---- the App's name ----
+
+test('reviews: if the App\'s name cannot be looked up, the rest are listed and protected claims left out', async () => {
+  const rid = await ridOf();
+  let fail = true;
+  protectedMock(
+    [
+      disc(9, BOT, pbody({ protected: true, rid }), '2026-01-09T00:00:00Z'),
+      disc(8, user('mallory', 3), pbody({ protected: true, rid: 'c'.repeat(64) }), '2026-01-08T00:00:00Z'),
+      disc(7, user('bob', 2), pbody(), '2026-01-07T00:00:00Z'),
+    ],
+    { app: () => (fail ? Response.json({ message: 'Server Error' }, { status: 500 }) : Response.json({ slug: 'opr-app' })) },
+  );
+  const error = console.error;
+  const logged: string[] = [];
+  console.error = (m: string) => logged.push(m);
+  try {
+    const r = await pcall('/reviews?repo=o/r&file=paper.qmd&category=Reviews');
+    assert.equal(r.status, 200);
+    const j: any = await r.json();
+    assert.deepEqual(j.reviewers.map((x: any) => x.login), ['bob']);
+    assert.equal(j.count, 1);
+    assert.equal(j.incomplete, true);
+    assert.ok(logged.some((m) => m.includes("App's name")));
+  } finally {
+    console.error = error;
+  }
+  // kept for a minute only; then the name is found, remembered, and the index is whole
+  fail = false;
+  const real = Date.now;
+  Date.now = () => real() + 61_000;
+  try {
+    const j = await index();
+    assert.deepEqual(j.reviewers.map((x: any) => x.number), [9, 8, 7]);
+    assert.equal('incomplete' in j, false);
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('reviews: the App\'s name is looked up once and remembered', async () => {
+  protectedMock([disc(9, BOT, pbody({ protected: true, rid: await ridOf() }))]);
+  await index();
+  await pcall('/reviews?repo=o/r&file=other.qmd&category=Reviews');
+  assert.equal(await getMine().then((r) => r.status), 200);
+  assert.equal(calls.filter((c) => c.url === 'https://api.github.com/app').length, 1);
+});

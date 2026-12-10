@@ -536,8 +536,18 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   const candidates = found.nodes
     .map((n) => ({ n, meta: readMeta(n.body)! }))
     .filter((x) => x.meta?.file === file && typeof x.n.author?.login === 'string' && x.n.author.login);
-  // Only ask GitHub who the App is when something claims to be protected.
-  const slug = candidates.some((x) => x.meta.protected === true) ? await appSlug(env) : undefined;
+  // Only ask GitHub who the App is when something claims to be protected. If
+  // that fails, show the rest and leave out the claims that cannot be checked.
+  let slug: string | undefined;
+  let unverified = false;
+  if (candidates.some((x) => x.meta.protected === true)) {
+    try {
+      slug = await appSlug(env);
+    } catch (e) {
+      unverified = true;
+      console.error(`reviews ${repo}: protected reviews left out, the App's name is unknown: ${(e as Error).message}`);
+    }
+  }
   const ridKey = env.RID_KEY && Number.isSafeInteger(found.repoId) && found.repoId > 0 ? env.RID_KEY : undefined;
 
   // One review per account, the most recently written: named reviews by login,
@@ -546,6 +556,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   const seen = new Set<string>();
   const kept: { n: any; meta: Record<string, any>; prot: boolean }[] = [];
   for (const { n, meta } of candidates) {
+    if (unverified && meta.protected === true) continue;
     const prot = isProtected(n, meta, slug);
     // The newer copy of a protected review that /protected closed as a duplicate.
     if (prot && closedDuplicate(n)) continue;
@@ -596,13 +607,16 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
     });
   }
   const policy = await repoPolicy(repo);
-  return {
+  const index = {
     count: reviewers.length,
     reviewers,
     hidden,
-    ...(found.truncated ? { incomplete: true } : {}),
+    // Some reviews may be missing: too many discussions, or protected ones unchecked.
+    ...(found.truncated || unverified ? { incomplete: true } : {}),
     policy: { protected: { allow: policy.protected.allow && !!env.RID_KEY, minAccountAgeDays: policy.protected.minAccountAgeDays } },
   };
+  // An index missing protected reviews because of a failed lookup is kept for a minute only.
+  return { index, ttl: unverified ? 60_000 : CACHE_TTL };
 }
 
 // ---- protected reviews (GET/POST /protected) ----------------------------------------
@@ -837,8 +851,9 @@ async function reviews(url: URL, env: Env): Promise<Response> {
   const hit = reviewsCache.get(key);
   if (hit) return ok(hit);
   try {
-    const body = JSON.stringify(await listReviews(env, repo, category, file));
-    reviewsCache.set(key, body);
+    const { index, ttl } = await listReviews(env, repo, category, file);
+    const body = JSON.stringify(index);
+    reviewsCache.set(key, body, ttl);
     return ok(body);
   } catch (e) {
     if (e instanceof GhError && e.status === 404) {
