@@ -563,7 +563,7 @@ test('reviews: a named and a protected review from one account count once, the l
   protectedMock(nodes);
   let j = await index();
   assert.deepEqual(j.reviewers.map((r: any) => r.number), [9]);
-  protectedMock([nodes[1], nodes[0]].map((n, i) => ({ ...n, updatedAt: `2026-01-0${9 - i}T00:00:00Z` })));
+  protectedMock([nodes[1], nodes[0]].map((n, i) => ({ ...n, createdAt: `2026-01-0${9 - i}T00:00:00Z` })));
   j = await index();
   assert.deepEqual(j.reviewers.map((r: any) => [r.number, !!r.protected]), [[8, true]]);
   // without RID_KEY the index cannot tell, and protected reviews are not offered
@@ -692,4 +692,33 @@ test('reviews: only protected reviews closed as duplicates are left out', async 
   ]);
   const j = await index();
   assert.deepEqual(j.reviewers.map((x: any) => x.number), [8, 7, 6]);
+});
+
+// ---- which review wins: written, not updated ----
+
+test('reviews: a hide comment does not change which review wins', async () => {
+  const rid = await ridOf();
+  const later = '2026-03-01T00:00:00Z'; // when the maintainer commented
+  const hiddenLater = (d: any) => ({ ...d, updatedAt: later, ...hiddenWith(hide('conduct', 'x', 'OWNER', later)) });
+  // per login: ann's newer review (9) is hidden; the comment bumps its updatedAt, and the older one (5) gets a reply too
+  protectedMock([
+    hiddenLater(disc(9, user('ann', 1), pbody(), '2026-01-09T00:00:00Z')),
+    { ...disc(5, user('ann', 1), pbody(), '2026-01-05T00:00:00Z'), updatedAt: '2026-04-01T00:00:00Z' },
+  ]);
+  let j = await index();
+  assert.deepEqual([j.count, j.hidden.map((h: any) => h.number)], [0, [9]]);
+  // per rid: the older protected review is the one hidden, and its comment is the latest activity
+  protectedMock([
+    disc(8, BOT, pbody({ protected: true, rid }), '2026-01-08T00:00:00Z'),
+    hiddenLater(disc(4, BOT, pbody({ protected: true, rid }), '2026-01-04T00:00:00Z')),
+  ]);
+  j = await index();
+  assert.deepEqual([j.reviewers.map((r: any) => r.number), j.hidden], [[8], []]);
+  // named vs protected: an edit counts, a comment does not
+  protectedMock([
+    hiddenLater(disc(7, user('ann', ME.id), pbody(), '2026-01-07T00:00:00Z')),
+    disc(6, BOT, pbody({ protected: true, rid }), '2026-01-06T00:00:00Z', { lastEditedAt: '2026-01-10T00:00:00Z' }),
+  ]);
+  j = await index();
+  assert.deepEqual([j.reviewers.map((r: any) => [r.number, r.protected]), j.hidden], [[[6, true]], []]);
 });

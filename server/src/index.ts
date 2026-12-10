@@ -424,7 +424,7 @@ const gql = (tok: string, query: string, variables: object) =>
     return j.data;
   });
 
-const DISCUSSION = 'id number url createdAt updatedAt closed stateReason body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
+const DISCUSSION = 'id number url createdAt updatedAt lastEditedAt closed stateReason body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
 
 /** How many discussions of a category are read at most. Past this the lookup is incomplete. */
 export const MAX_DISCUSSIONS = 2000;
@@ -435,7 +435,7 @@ interface Discussions {
   repoId: number;
   isPrivate: boolean;
   categoryId: string;
-  nodes: any[]; // most recently updated first
+  nodes: any[]; // most recently written first (see `written`)
   truncated: boolean; // the category has more than MAX_DISCUSSIONS
 }
 
@@ -470,10 +470,17 @@ async function categoryDiscussions(tok: string, repo: string, category: string, 
     }
     after = next;
   }
-  // Most recent first, whatever order GitHub returned (sort is stable).
-  nodes.sort((a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? '') || 0);
+  // Most recently written first, whatever order GitHub returned (sort is stable).
+  nodes.sort((a, b) => written(b) - written(a));
   return { repoNodeId: r.id, repoId: Number(r.databaseId), isPrivate: !!r.isPrivate, categoryId: cat.id, nodes, truncated };
 }
+
+/**
+ * When a review was last written: its last edit to the title or body, or its
+ * creation. Not `updatedAt`, which moves whenever anyone comments, including a
+ * maintainer's hide comment, and would change which review wins a collision.
+ */
+const written = (n: any) => Date.parse(n?.lastEditedAt ?? n?.createdAt ?? '') || 0;
 
 /** A discussion closed as a duplicate, as /protected does to the newer of two protected reviews. */
 const closedDuplicate = (n: any) => n?.closed === true && n.stateReason === 'DUPLICATE';
@@ -533,7 +540,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   const slug = candidates.some((x) => x.meta.protected === true) ? await appSlug(env) : undefined;
   const ridKey = env.RID_KEY && Number.isSafeInteger(found.repoId) && found.repoId > 0 ? env.RID_KEY : undefined;
 
-  // One review per account, the most recently updated: named reviews by login,
+  // One review per account, the most recently written: named reviews by login,
   // protected ones by rid, and with RID_KEY a named reviewer's rid too, so a
   // named and a protected review from one account count once.
   const seen = new Set<string>();
