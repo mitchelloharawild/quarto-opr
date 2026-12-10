@@ -18,12 +18,11 @@
     stateStaleNoVersion: "Reviews apply to an earlier version",
     stateClosed: "Not taking new reviews",
     stateUnavailable: "Review status unavailable",
-    ledeNone: "No one has reviewed this paper yet. It is published by its authors without independent review, so read it as you would a preprint.",
-    reviewedBy: "Reviewed by {names}.",
-    ledeMixed: "{current} reviewed this version; {earlier} reviewed {version}.",
-    ledeStale: "Reviewed by {names} on {version}. This is version {current}: it has changed since, and the changes have not been reviewed.",
-    ledeClosed: "The authors are not taking new reviews.",
-    versionNamed: "version {version}",
+    ledeNone: "Published without independent review: read it as a preprint.",
+    reviewedBy: "This version has been reviewed by {names}.",
+    // "||": one earlier version, or several.
+    ledeMixed: "This version has been reviewed by {current}, and a previous version by {earlier}.||This version has been reviewed by {current}, and previous versions by {earlier}.",
+    ledeStale: "A previous version was reviewed by {names}.||Previous versions were reviewed by {names}.",
     versionEarlier: "an earlier version",
     protectedInText: "a protected reviewer",
     and: "and",
@@ -927,9 +926,11 @@
     var v = commonVersion(list);
     return v && list.every(function (r) { return normVersion(r.version) === v; }) ? v : "";
   }
-  function versionPhrase(list) {
-    var v = sharedVersion(list);
-    return v ? fill(S.versionNamed, { version: v }) : S.versionEarlier;
+  // How many versions the reviews are of; an unrecorded version counts as one.
+  function versionCount(list) {
+    var seen = {};
+    list.forEach(function (r) { seen[normVersion(r.version)] = true; });
+    return Object.keys(seen).length;
   }
 
   // The banner's state, computed from the reviews, `open` and the paper version.
@@ -987,19 +988,17 @@
 
   function ledeNodes(st) {
     var out;
+    // The pill already says when reviews are closed, so the sentence doesn't.
     if (st.key === "unreviewed") out = [S.ledeNone];
     else if (st.key === "stale") {
-      out = fillNodes(S.ledeStale, { names: nameList(st.list, st.count), version: versionPhrase(st.earlier), current: paperVersion() });
+      out = fillNodes(fill(S.ledeStale, { n: versionCount(st.earlier) }), { names: nameList(st.list, st.count) });
+    } else if (st.current.length && st.earlier.length) {
+      out = fillNodes(fill(S.ledeMixed, { n: versionCount(st.earlier) }), {
+        current: nameList(st.current), earlier: nameList(st.earlier),
+      });
     } else {
       out = fillNodes(S.reviewedBy, { names: nameList(st.list, st.count) });
-      if (st.current.length && st.earlier.length) {
-        out.push(" ");
-        out = out.concat(fillNodes(S.ledeMixed, {
-          current: nameList(st.current), earlier: nameList(st.earlier), version: versionPhrase(st.earlier),
-        }));
-      }
     }
-    if (st.pillKey === "closed") out.push(" " + S.ledeClosed);
     return out;
   }
 
@@ -1191,18 +1190,12 @@
         pill.textContent = pillText(st);
       }
       var main = b.querySelector(".rv-banner-main") || b;
-      var head = b.querySelector(".rv-banner-head");
       var actions = b.querySelector(".rv-banner-actions");
       var dyn = function (node) { if (node) node.setAttribute("data-rv-dyn", ""); return node; };
       var before = function (node) { if (node) main.insertBefore(dyn(node), actions && actions.parentNode === main ? actions : null); };
 
       if (st.key === "loading" || st.key === "error") return;
 
-      if (head && st.list.length) {
-        var faces = st.list.slice(0, 5).map(function (r) { return face(r, 28); });
-        if (st.count > faces.length) faces.push(el("span", { class: "rv-face rv-faces-more" }, ["+" + (st.count - faces.length)]));
-        head.appendChild(dyn(el("span", { class: "rv-banner-faces", "aria-hidden": "true" }, faces)));
-      }
       before(el("p", { class: "rv-banner-lede" }, ledeNodes(st)));
       before(hiddenLine());
       before(scaleRows(st));

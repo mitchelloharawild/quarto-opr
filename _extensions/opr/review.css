@@ -111,14 +111,14 @@ body.quarto-dark {
 .rv-banner-icon { color: var(--rv-banner-muted); flex-shrink: 0; }
 .rv-banner-title { font-weight: 600; font-size: 0.9375rem; }
 .rv-banner-state {
-  display: inline-flex; align-items: center;
+  margin-left: auto; display: inline-flex; align-items: center;
   font-size: 0.8125rem; font-weight: 600; border-radius: 999px; padding: 0.1rem 0.65rem;
   background: var(--rv-status-grey-bg); color: var(--rv-status-grey-fg);
 }
 .rv-banner-state[data-state="unreviewed"], .rv-banner-state[data-state="stale"] { background: var(--rv-status-amber-bg); color: var(--rv-status-amber-fg); }
 .rv-banner-state[data-state="reviewed"] { background: var(--rv-status-teal-bg); color: var(--rv-status-teal-fg); }
 
-/* Faces: reviewers' avatars, stacked; grey when they reviewed another version */
+/* Faces: reviewers' avatars on the scales and in Details; grey when they reviewed another version */
 .rv-face {
   display: inline-flex; align-items: center; justify-content: center;
   box-sizing: border-box; border-radius: 50%; flex-shrink: 0; object-fit: cover;
@@ -127,10 +127,6 @@ body.quarto-dark {
 .rv-face-initials { font-size: 0.625rem; font-weight: 700; letter-spacing: 0.02em; }
 .rv-banner .rv-avatar-protected { background: var(--rv-banner-line); color: var(--rv-banner-faint); }
 .rv-face.rv-earlier { filter: grayscale(1); opacity: 0.55; }
-.rv-banner-faces { display: inline-flex; align-items: center; margin-left: auto; }
-.rv-banner-faces > .rv-face { width: 28px; height: 28px; border: 2px solid var(--rv-banner-bg); }
-.rv-banner-faces > * + * { margin-left: -8px; }
-.rv-faces-more { font-size: 0.6875rem; font-weight: 600; color: var(--rv-banner-text); }
 
 .rv-banner-lede { margin-top: 0.5rem !important; color: var(--rv-banner-text); }
 .rv-banner-lede a, .rv-banner-person-name { color: var(--rv-accent); }
@@ -242,7 +238,6 @@ body.quarto-dark {
 .rv-banner .rv-banner-button:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 2px; }
 @media (max-width: 620px) {
   .rv-scale-row { grid-template-columns: minmax(0, 1fr); }
-  .rv-banner-faces { margin-left: 0; }
 }
 @media (max-width: 575.98px) {
   .rv-banner-main, .rv-banner-cta { padding-left: 0.9rem; padding-right: 0.9rem; }
