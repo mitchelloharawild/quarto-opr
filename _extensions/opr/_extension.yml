@@ -1,6 +1,6 @@
 title: opr
 author: Mitchell O'Hara-Wild
-version: 0.1.0
+version: 0.2.0
 quarto-required: ">=1.4.0"
 # Setup: list `opr` under `filters:` and add a `opr:` block (with
 # `repo:`) to _quarto.yml or a document's front matter. The filter does nothing
