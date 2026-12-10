@@ -658,11 +658,16 @@
     var normalized = (Array.isArray(list) ? list : [])
       .filter(function (r) { return r && (r.login || (r.protected && r.code)); })
       .map(normalizeSubmittedReview);
-    reviews = {
+    setReviews({
       count: typeof count === "number" ? Math.max(count, normalized.length) : normalized.length,
       reviewers: normalized,
       hidden: (Array.isArray(hidden) ? hidden : []).filter(function (h) { return h && (h.login || (h.protected && h.code)); }).map(normalizeHidden),
-    };
+    });
+  }
+
+  // Replaces the reviews and redraws everything that shows them.
+  function setReviews(next) {
+    reviews = next;
     showReviews();
     if (isView()) {
       detachBlocks();
@@ -722,15 +727,7 @@
     }
     if (idx !== -1) list[idx] = entry;
     else list.unshift(entry);
-    reviews = { count: list.length, reviewers: list, hidden: reviews ? reviews.hidden : [] };
-    showReviews();
-    if (isView()) {
-      detachBlocks();
-      attachViewBlocks();
-      renderViewPanel();
-    }
-    updateModeCounts();
-    updateEdgeToggle();
+    setReviews({ count: list.length, reviewers: list, hidden: reviews ? reviews.hidden : [] });
   }
 
   // ---- Banner State -----------------------------------------------------------
@@ -3642,11 +3639,7 @@
           var me = "@" + login.toLowerCase();
           var rest = reviews.reviewers.filter(function (r) { return reviewerKey(r) !== me; });
           if (rest.length !== reviews.reviewers.length) {
-            reviews = { count: Math.max(0, reviews.count - (reviews.reviewers.length - rest.length)), reviewers: rest, hidden: reviews.hidden };
-            showReviews();
-            if (isView()) { detachBlocks(); attachViewBlocks(); renderViewPanel(); }
-            updateModeCounts();
-            updateEdgeToggle();
+            setReviews({ count: Math.max(0, reviews.count - (reviews.reviewers.length - rest.length)), reviewers: rest, hidden: reviews.hidden });
           }
         }
         updateAuthNotice();
