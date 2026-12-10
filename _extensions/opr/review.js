@@ -421,7 +421,6 @@
     var saved = load("mode", null);
     if (saved === "write") return canWrite() ? "write" : "view";
     if (saved === "view") return "view";
-    if (load("review", false) === true) return canWrite() ? "write" : "view";
     return "hidden";
   }
 
@@ -433,7 +432,6 @@
 
     mode = nextMode;
     save("mode", mode === "hidden" ? null : mode);
-    save("review", mode === "write" ? true : null);
 
     var url = new URL(window.location.href);
     if (mode === "write") url.searchParams.set("review", "write");
@@ -604,48 +602,6 @@
   var reviewsLoading = false;
   var reviewPolicy = null; // from the index: {protected: {allow, minAccountAgeDays}}
 
-  // Extracts `[¶ Label](...#rv-id)` blockquotes from legacy single-editor reviews for View mode.
-  function parseLegacyViewComments(raw) {
-    var text = String(raw || "").replace(/\r\n/g, "\n");
-    var lines = text.split("\n");
-    var comments = [];
-    var i = 0;
-    while (i < lines.length) {
-      var m = /^>\s*\[¶\s+([^\]]+)\]\([^)#]*#([^)\s]+)\)\s*$/.exec(lines[i]);
-      if (!m) { i++; continue; }
-      var label = m[1].replace(/\\([\[\]])/g, "$1").trim();
-      var blockId = m[2].trim();
-      i++;
-      var qLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) {
-        qLines.push(lines[i].replace(/^>\s?/, "").trim());
-        i++;
-      }
-      while (i < lines.length && !lines[i].trim()) i++;
-      var bodyLines = [];
-      while (i < lines.length && !/^>\s*\[¶\s+/.test(lines[i]) && !/^#{1,4}\s+/.test(lines[i])) {
-        bodyLines.push(lines[i]);
-        i++;
-      }
-      var quote = qLines.join(" ").trim();
-      if (!quote) {
-        var domBlock = document.getElementById(blockId);
-        if (domBlock) quote = blockText(domBlock);
-      }
-      var cBody = bodyLines.join("\n").trim();
-      if (cBody) {
-        comments.push({
-          id: newCommentId(),
-          blockId: blockId,
-          label: label,
-          quote: quote,
-          body: cBody,
-        });
-      }
-    }
-    return comments;
-  }
-
   function normalizeSubmittedReview(r) {
     var hasBody = typeof r.body === "string" && r.body.trim().length > 0;
     var parsed = hasBody ? parseBody(r.body) : { meta: null, text: "", comments: [] };
@@ -656,9 +612,6 @@
     var coi = typeof r.coi === "boolean" ? r.coi : !!meta.coi;
     var coiText = typeof r.coiText === "string" && r.coiText ? r.coiText : (meta.coiText || "");
     var version = r.version || meta.version || "";
-    var comments = parsed.comments && parsed.comments.length
-      ? parsed.comments
-      : (hasBody ? parseLegacyViewComments(parsed.text) : []);
     var prot = !!r.protected && !!r.code;
     var assessment = cleanAssessment(r.assessment && typeof r.assessment === "object" ? r.assessment : meta.assessment);
     return {
@@ -678,8 +631,7 @@
       replies: Number(r.replies) || 0,
       hasBody: hasBody,
       summary: parsed.text || "",
-      comments: sortCommentsByDocument(comments),
-      structuredComments: !!(parsed.comments && parsed.comments.length),
+      comments: sortCommentsByDocument(parsed.comments),
     };
   }
 
@@ -722,10 +674,6 @@
   }
 
   function fetchReviews() {
-    if (Array.isArray(config.reviews)) {
-      setReviewsData(config.reviews, config.reviews.length);
-      return;
-    }
     if (!config.service || !window.fetch) return reviewsUnavailable();
     reviewsLoading = true;
     if (isView()) renderViewPanel();
@@ -1156,11 +1104,11 @@
   }
 
   // ---- Auth -------------------------------------------------------------------
-  // Sign-in goes through the quarto-opr service (`signin:`, by default `service:`). GitHub sends the
-  // reader to <signin>/callback, which checks that this page's origin is listed in
+  // Sign-in goes through the quarto-opr service (`service:`). GitHub sends the
+  // reader to <service>/callback, which checks that this page's origin is listed in
   // the repo's .github/peer-review.json and returns here with
   // ?pr_code=…&pr_state=…&pr_ticket=… (or ?pr_error=…&pr_state=…). The page then
-  // swaps the code at <signin>/token for a token that can reach only `repo`.
+  // swaps the code at <service>/token for a token that can reach only `repo`.
   // Tokens last 8 hours and are not refreshed: the reader signs in again, which is
   // usually a silent round trip through GitHub. The draft is kept throughout.
   var signInError = null;
@@ -1190,9 +1138,8 @@
     return null;
   }
 
-  function signinUrl(route) { return config.signin.replace(/\/$/, "") + route; }
   function canSignIn() {
-    return !!(config.signin && config.clientId && config.repoId && window.fetch
+    return !!(config.service && config.clientId && config.repoId && window.fetch
       && window.crypto && window.crypto.subtle && window.TextEncoder && window.URL);
   }
 
@@ -1239,7 +1186,7 @@
       })));
       var u = new URL("https://github.com/login/oauth/authorize");
       u.searchParams.set("client_id", config.clientId);
-      u.searchParams.set("redirect_uri", signinUrl("/callback"));
+      u.searchParams.set("redirect_uri", service("/callback"));
       u.searchParams.set("state", state);
       u.searchParams.set("code_challenge", b64u(new Uint8Array(hash)));
       u.searchParams.set("code_challenge_method", "S256");
@@ -1277,7 +1224,7 @@
     }
 
     var t = null;
-    return fetch(signinUrl("/token"), {
+    return fetch(service("/token"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: p.pr_code, code_verifier: verifier, repo: state.repo, repo_id: state.repo_id, ticket: p.pr_ticket }),
@@ -2247,7 +2194,7 @@
         renderLocalMarkdown(mdBox, r.summary, "");
         children.push(mdBox);
       }
-      if (r.structuredComments && r.comments.length) {
+      if (r.comments.length) {
         var notesList = el("div", { class: "rv-review-notes" });
         r.comments.forEach(function (c) {
           var jumpBtn = el("button", {
@@ -2906,7 +2853,7 @@
     form.tabSummaryDot.hidden = !v.rec;
 
     var chars = reviewCharCount(v);
-    var min = minLength();
+    var min = MIN_LENGTH;
     var parts = [];
     if (filledComments > 0) parts.push(fill(S.commentCount, { n: filledComments }));
     parts.push(fill(S.count, { n: chars }));
@@ -3168,10 +3115,6 @@
     form.announce.textContent = fill(S.refDone, { label: label });
     b.classList.add("rv-ref-done");
     setTimeout(function () { b.classList.remove("rv-ref-done"); }, 700);
-  }
-
-  function minLength() {
-    return typeof config.minLength === "number" ? config.minLength : MIN_LENGTH;
   }
 
   function formValues() {
@@ -3482,8 +3425,8 @@
     if (RECS.indexOf(d.rec) === -1) { setFieldError(form.rec, S.errRec); bad.push({ field: form.rec, tab: "summary" }); }
     if (d.coi && !d.coiText.trim()) { setFieldError(form.coiText, S.errCoi); bad.push({ field: form.coiText, tab: "summary" }); }
     var n = reviewCharCount(d);
-    if (n < minLength()) {
-      var msg = fill(S.errShort, { min: minLength(), n: n });
+    if (n < MIN_LENGTH) {
+      var msg = fill(S.errShort, { min: MIN_LENGTH, n: n });
       form.error.textContent = msg;
       form.error.hidden = false;
       if (!commentsState.length) {
@@ -3577,18 +3520,18 @@
   function parseBody(body) {
     body = String(body || "").replace(/\r\n/g, "\n");
     var meta = null;
-    var m = /<!--\s*quarto-(?:opr|reviewer)\s+(\{[\s\S]*?\})\s*-->/.exec(body);
+    var m = /<!--\s*quarto-opr\s+(\{[\s\S]*?\})\s*-->/.exec(body);
     if (m) { try { meta = JSON.parse(m[1]); } catch (e) { meta = null; } }
-    var markerRe = /<!--\s*quarto-(?:opr|reviewer):review\s*-->/;
+    var markerRe = /<!--\s*quarto-opr:review\s*-->/;
     var rm = markerRe.exec(body);
     var raw = rm ? body.slice(rm.index + rm[0].length).replace(/^\s*\n/, "").replace(/\s+$/, "") : "";
 
-    var cmHeader = /<!--\s*quarto-(?:opr|reviewer):comments\s*-->/.exec(raw);
+    var cmHeader = /<!--\s*quarto-opr:comments\s*-->/.exec(raw);
     if (!cmHeader) return { meta: meta, text: raw, comments: [] };
 
     var summaryText = raw.slice(0, cmHeader.index).replace(/\s+$/, "");
     var rest = raw.slice(cmHeader.index + cmHeader[0].length);
-    var re = /<!--\s*quarto-(?:opr|reviewer):comment\s+(\{[\s\S]*?\})\s*-->/g;
+    var re = /<!--\s*quarto-opr:comment\s+(\{[\s\S]*?\})\s*-->/g;
     var matches = [], cm;
     while ((cm = re.exec(rest)) !== null) {
       matches.push({ json: cm[1], start: cm.index, end: re.lastIndex });

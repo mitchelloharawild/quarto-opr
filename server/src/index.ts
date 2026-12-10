@@ -388,7 +388,7 @@ async function installToken(env: Env, repo: string): Promise<string> {
 
 // ---- discussions ---------------------------------------------------------------------
 
-const META_RE = /^\s*<!--\s*quarto-(?:opr|reviewer)\s+(\{.*?\})\s*-->/;
+const META_RE = /^\s*<!--\s*quarto-opr\s+(\{.*?\})\s*-->/;
 const MAX_BODY = 65_536; // GitHub's limit for a discussion body
 const MAX_TITLE = 256;
 const MAX_NOTE = 1_000;

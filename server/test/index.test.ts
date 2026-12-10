@@ -228,28 +228,27 @@ function ghMock(nodes: unknown[], opts: { installed?: boolean; cats?: unknown[];
   });
 }
 
-test('reviews: counts, dedupes per author and filters by file', async () => {
-  const legacyMeta = `<!-- quarto-reviewer ${JSON.stringify({ v: 1, file: 'paper.qmd', recommendation: 'accept' })} -->\n| | |\n\n<!-- quarto-reviewer:review -->\n\nLegacy review.\n`;
+test('reviews: counts, dedupes per author, filters by file and ignores other markers', async () => {
+  const otherMarker = `<!-- quarto-reviewer ${JSON.stringify({ v: 1, file: 'paper.qmd', recommendation: 'accept' })} -->\n| | |\n\n<!-- quarto-reviewer:review -->\n\nLegacy review.\n`;
   ghMock([
     node(5, 'ann', meta('paper.qmd', 'major', { coi: true, coiText: 'Advisor', version: '0.2' }), '2026-01-02T00:00:00Z', 3),
     node(4, 'bob', meta('other.qmd')),
     node(3, 'ann', meta('paper.qmd')),
     node(2, 'cy', 'no metadata'),
-    node(1, 'dee', legacyMeta),
+    node(1, 'dee', otherMarker),
   ]);
   const r = await call('/reviews?repo=o/r&file=paper.qmd&category=reviews');
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('access-control-allow-origin'), '*');
   const j: any = await r.json();
-  assert.equal(j.count, 2);
-  assert.deepEqual(j.reviewers.map((x: any) => [x.login, x.number, x.recommendation]), [['ann', 5, 'major'], ['dee', 1, 'accept']]);
+  assert.equal(j.count, 1);
+  assert.deepEqual(j.reviewers.map((x: any) => [x.login, x.number, x.recommendation]), [['ann', 5, 'major']]);
   assert.equal(j.reviewers[0].avatar, 'https://a/ann');
   assert.equal(j.reviewers[0].coi, true);
   assert.equal(j.reviewers[0].coiText, 'Advisor');
   assert.equal(j.reviewers[0].version, '0.2');
   assert.equal(j.reviewers[0].replies, 3);
   assert.ok(j.reviewers[0].body.includes('Review body text.'));
-  assert.ok(j.reviewers[1].body.includes('Legacy review.'));
   // the JWT is signed with the App key
   const jwt = String((calls[0].init!.headers as any).Authorization).slice(7);
   assert.equal(JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).iss, '123');

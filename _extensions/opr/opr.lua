@@ -22,8 +22,6 @@ local S = {
   publishedNoReviews = "Journal’s reviews not public",
   publishedChanges = "Changes since v{version}",
 }
--- Keys these strings had before, still honoured when overridden.
-local OLD_KEYS = { historyLink = "reviewsLink", writeReview = "ctaButton" }
 
 local ICON_REVIEW = '<svg class="rv-banner-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   .. '<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>'
@@ -413,7 +411,6 @@ local function config(meta)
     repoId = open and repo_id(r, repo) or nil,
     category = text(r.category) or DEFAULT_CATEGORY,
     service = service,
-    signin = (text(r.signin) or service):gsub("/+$", ""),
     clientId = text(r["client-id"]) or DEFAULT_CLIENT_ID,
     open = open,
     guide = text(r.guide),
@@ -439,7 +436,7 @@ end
 local function banner(c)
   local over = c.strings or {}
   local function s(k)
-    return over[k] or (OLD_KEYS[k] and over[OLD_KEYS[k]]) or S[k]
+    return over[k] or S[k]
   end
   local link = "https://github.com/" .. c.repo .. "/discussions/categories/" .. slug(c.category)
   local head = '<div class="rv-banner-head">' .. ICON_REVIEW
