@@ -4,7 +4,7 @@
 
 -- The quarto-opr service (server/): sign-in and the review index, for one GitHub App.
 local DEFAULT_SERVICE = "https://opr.nectric.com.au"
-local DEFAULT_CLIENT_ID = ""  -- TODO: that App's client ID (Iv23…)
+local DEFAULT_CLIENT_ID = "Iv23li95X3wV9nPUqBjh"  -- its GitHub App (Open Peer Review)
 local DEFAULT_CATEGORY = "General"
 
 local S = {

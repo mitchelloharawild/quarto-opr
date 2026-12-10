@@ -27,7 +27,7 @@ Status: in development. Licence: MIT.
 
 3. **Prepare the repository** on GitHub:
    - Make it public and enable **Discussions** (Settings → Features).
-   - Install the [**quarto-opr** GitHub App](https://github.com/apps/APP-SLUG) on it.<!-- TODO: app link -->
+   - Install the [**Open Peer Review** GitHub App](https://github.com/apps/open-peer-review) on it.
    - Add `.github/peer-review.json` on the default branch, listing the
      address your paper is published at:
 
@@ -97,7 +97,7 @@ Optionally, copy [`templates/opr-labels.yml`](templates/opr-labels.yml) into
 
 Most of the extension runs in the reader's browser, talking directly to the
 GitHub API. A small service (`service:`, default `https://opr.nectric.com.au`)
-does the two things a static site can't, both with the quarto-opr GitHub App:
+does the two things a static site can't, both with the Open Peer Review GitHub App:
 
 - **Sign-in.** Completing GitHub sign-in needs the App's secret. The service
   only returns sign-ins to origins listed in `.github/peer-review.json`, and
