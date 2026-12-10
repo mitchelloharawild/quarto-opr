@@ -43,6 +43,11 @@
   --rv-status-grey-bg: #e2e8f0;
   --rv-status-grey-fg: #334155;
   --rv-status-grey-edge: #94a3b8;
+  /* The published version: indigo when it is the text on screen */
+  --rv-pub-bg: #ffffff;
+  --rv-pub-icon: #4338ca;
+  --rv-pub-chip-bg: #e0e7ff;
+  --rv-pub-chip-fg: #3730a3;
 }
 
 body.quarto-dark {
@@ -85,6 +90,10 @@ body.quarto-dark {
   --rv-status-grey-bg: #334155;
   --rv-status-grey-fg: #e2e8f0;
   --rv-status-grey-edge: #64748b;
+  --rv-pub-bg: #172033;
+  --rv-pub-icon: #a5b4fc;
+  --rv-pub-chip-bg: #312e81;
+  --rv-pub-chip-fg: #e0e7ff;
 }
 
 /* ---- Banner --------------------------------------------------------------- */
@@ -132,6 +141,30 @@ body.quarto-dark {
 .rv-banner-lede a, .rv-banner-person-name { color: var(--rv-accent); }
 .rv-banner-lede a { font-weight: 600; text-decoration: none; }
 .rv-banner-lede a:hover { text-decoration: underline; }
+
+/* The published version: its own box, apart from open review. Grey unless the
+   journal accepted the version on screen. */
+.rv-banner-pub {
+  margin-top: 0.6rem; display: flex; align-items: flex-start; gap: 0.6rem;
+  padding: 0.5rem 0.75rem; border-radius: 8px;
+  background: var(--rv-pub-bg); border: 1px solid var(--rv-banner-line);
+}
+.rv-banner-pub .rv-pub-icon { flex-shrink: 0; margin-top: 0.1rem; color: var(--rv-pub-icon); }
+.rv-banner-pub cite { font-style: italic; font-weight: 600; }
+.rv-banner-pub a { color: var(--rv-accent); font-weight: 600; text-decoration: none; }
+.rv-banner-pub a.rv-pub-link { font-weight: 400; }
+.rv-banner-pub a:hover { text-decoration: underline; }
+.rv-pub-chip {
+  display: inline-block; font-size: 0.75rem; font-weight: 600; border-radius: 999px; padding: 0 0.5rem;
+  background: var(--rv-pub-chip-bg); color: var(--rv-pub-chip-fg);
+}
+.rv-pub-faint { font-size: 0.78rem; color: var(--rv-banner-faint); }
+.rv-pub-item { white-space: nowrap; }
+.rv-banner-pub:not([data-status="current"]) { background: var(--rv-banner-bg); color: var(--rv-banner-muted); }
+.rv-banner-pub:not([data-status="current"]) .rv-pub-icon { color: var(--rv-banner-faint); }
+.rv-banner-pub:not([data-status="current"]) .rv-pub-chip { background: var(--rv-status-grey-bg); color: var(--rv-status-grey-fg); }
+.rv-journal-face { background: var(--rv-pub-chip-bg); color: var(--rv-pub-chip-fg); }
+.rv-banner-journal.rv-earlier .rv-journal-face { background: var(--rv-banner-line); color: var(--rv-banner-faint); }
 
 /* The scales: name and question, a track worst to best, the term count */
 .rv-banner-scales { margin-top: 0.6rem; border-top: 1px solid var(--rv-banner-line); }
@@ -211,7 +244,7 @@ body.quarto-dark {
 .rv-banner-more-btn[aria-expanded="true"]::after { margin-top: 0.2em; transform: rotate(-135deg); }
 .rv-banner-more-btn:hover { border-color: var(--rv-accent); color: var(--rv-accent); }
 .rv-banner-read:focus-visible, .rv-banner-history:focus-visible, .rv-banner-more-btn:focus-visible,
-.rv-banner-lede a:focus-visible, .rv-banner-person-name:focus-visible {
+.rv-banner-lede a:focus-visible, .rv-banner-person-name:focus-visible, .rv-banner-pub a:focus-visible {
   outline: 2px solid var(--rv-accent); outline-offset: 2px; border-radius: 3px;
 }
 

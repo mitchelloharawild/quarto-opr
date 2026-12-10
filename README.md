@@ -68,10 +68,12 @@ Instead it shows the evidence a reader needs to judge it:
 | Not yet peer reviewed | No reviews, other than hidden ones. |
 | Peer reviewed · v1.1 | At least one review of this version. |
 | Reviews apply to v1.0 | Reviews exist, but none of this version. |
+| No open reviews yet | No reviews, and the paper has a [published version](#published-version). |
 | Not taking new reviews | `open: false`. Earlier reviews are still shown. |
 
-Below the state, the banner names the reviewers and which version each
-reviewed, then shows each scale with every reviewer's answer. Its links read
+Below the state, the banner shows the [published version](#published-version)
+if there is one, names the reviewers and says whether they reviewed this
+version, then shows each scale with every reviewer's answer. Its links read
 the reviews, open the review history on GitHub, and write a review.
 **Details** lists each reviewer's version, competing interests and
 recommendation.
@@ -100,6 +102,7 @@ one page, put `opr: false` in its front matter.
 | `version`  | document `version:`  | Paper version recorded with each review.                 |
 | `scales`   | `[soundness, contribution]` | Questions reviewers answer. See [Assessment scales](#assessment-scales). |
 | `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
+| `published`| none                 | The journal version of the paper. See [Published version](#published-version). |
 | `conduct`  | none                 | Link to your code of conduct. Reviewers confirm they have read it before posting. |
 | `guide`    | none                 | Link to your "how to review" guidance.                   |
 | `category` | `General`            | Discussion category for reviews (see below).             |
@@ -111,6 +114,37 @@ one page, put `opr: false` in its front matter.
 A custom `category` must already exist under the repository's Discussions tab
 and let anyone start a discussion, so don't use an *Announcements*-type
 category.
+
+## Published version
+
+If the paper was also accepted by a journal, give the DOI of the published
+article and the version of your paper the journal accepted:
+
+```yaml
+opr:
+  version: "1.3"
+  published:
+    doi: 10.1016/j.ijforecast.2026.01.004
+    version: "1.2"
+```
+
+When the page renders, the DOI is looked up on [Crossref](https://www.crossref.org/),
+so rendering needs a network connection. The banner then shows the journal
+and year from the Crossref record in a box of its own. You give only the DOI
+and the version, never the journal's name. The box says whether the journal
+published its reviews: when Crossref links to them, it links to them too.
+
+- **The journal accepted the version on screen:** the box is highlighted.
+  With no open reviews, the pill reads "No open reviews yet", in grey rather
+  than amber.
+- **The paper has changed since:** the box is grey. If the accepted version
+  has a git tag (`v1.2` or `1.2`), it links to a GitHub comparison with the
+  version on screen, and the banner says the changes are unreviewed.
+- **An earlier version is on screen:** the box is grey, and the banner says so.
+
+The journal is never counted as a reviewer. It is listed first under
+**Details**. If the DOI can't be found, or isn't a journal or proceedings
+article, the box is left out and rendering prints a warning.
 
 ## Assessment scales
 

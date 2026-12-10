@@ -18,6 +18,14 @@
     stateStaleNoVersion: "Reviews apply to an earlier version",
     stateClosed: "Not taking new reviews",
     stateUnavailable: "Review status unavailable",
+    // With a published version (`published:`): the journal's review isn't open review.
+    statePublished: "No open reviews yet",
+    ledePublishedChanged: "Changes since v{version} are unreviewed.",
+    ledePublishedEarlier: "This is v{current}, an earlier version.",
+    detailsJournal: "Journal review · accepted v{version} · {date}",
+    detailsJournalNoVersion: "Journal review · {date}",
+    detailsJournalReviews: "Via Crossref · the journal published its reviews",
+    detailsJournalNoReviews: "Via Crossref · the journal’s reviews are not public",
     ledeNone: "Published without independent review: read it as a preprint.",
     reviewedBy: "This version has been reviewed by {names}.",
     // "||": one earlier version, or several.
@@ -269,6 +277,7 @@
   }
 
   var ICON_GITHUB = '<svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+  var ICON_JOURNAL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H19"/></svg>';
   var ICON_SIDEBAR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>';
   var ICON_HIDE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 17 5-5-5-5"/><path d="m6 17 5-5-5-5"/></svg>';
   var ICON_HIDE_DOWN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 6 5 5 5-5"/><path d="m7 13 5 5 5-5"/></svg>';
@@ -389,6 +398,8 @@
   function repoName() { return config.repo; }
   function category() { return config.category || "General"; }
   function paper() { return config.paper || {}; }
+  // The published version, as opr.lua resolved it from Crossref, or null.
+  function published() { return config.published || null; }
   function paperTitle() {
     return String(paper().title || document.title || "").replace(/\s+/g, " ").trim();
   }
@@ -942,7 +953,9 @@
     var st = { list: list, current: current, earlier: earlier, count: reviews.count };
     // "Revised after review" (blue) would go here: it needs an author response
     // linked to a version, which reviews cannot record yet.
-    if (!reviews.count) st.key = "unreviewed";
+    // The journal accepted the text on screen: not open review, but not
+    // unreviewed either, so it is neutral rather than amber.
+    if (!reviews.count) st.key = published() && published().status === "current" ? "published" : "unreviewed";
     else if (current.length || !list.length) st.key = "reviewed";
     else st.key = "stale";
     st.pillKey = canWrite() ? st.key : "closed";
@@ -954,6 +967,7 @@
     if (st.key === "loading") return S.stateChecking || "";
     if (st.key === "error") return S.stateUnavailable;
     if (st.pillKey === "closed") return S.stateClosed;
+    if (st.key === "published" || (st.key === "unreviewed" && published())) return S.statePublished;
     if (st.key === "unreviewed") return S.stateUnreviewed;
     if (st.key === "reviewed") return pv ? fill(S.stateReviewed, { version: pv }) : S.stateReviewedNoVersion;
     var old = commonVersion(st.earlier);
@@ -989,7 +1003,13 @@
   function ledeNodes(st) {
     var out;
     // The pill already says when reviews are closed, so the sentence doesn't.
-    if (st.key === "unreviewed") out = [S.ledeNone];
+    var pub = published();
+    if (st.key === "published") out = [];
+    else if (st.key === "unreviewed" && pub) {
+      out = pub.status === "changed" ? [fill(S.ledePublishedChanged, { version: pub.version })]
+        : pub.status === "earlier" ? [fill(S.ledePublishedEarlier, { current: paperVersion() })]
+        : [];
+    } else if (st.key === "unreviewed") out = [S.ledeNone];
     else if (st.key === "stale") {
       out = fillNodes(fill(S.ledeStale, { n: versionCount(st.earlier) }), { names: nameList(st.list, st.count) });
     } else if (st.current.length && st.earlier.length) {
@@ -1145,6 +1165,26 @@
         ]),
       ]);
     });
+    var pub = published();
+    if (pub) {
+      var date = pub.date;
+      try {
+        var dp = pub.date.split("-").map(Number);
+        var lang = document.documentElement.lang || undefined;
+        if (dp.length === 3) date = new Date(dp[0], dp[1] - 1, dp[2]).toLocaleDateString(lang, { day: "numeric", month: "long", year: "numeric" });
+        else if (dp.length === 2) date = new Date(dp[0], dp[1] - 1, 1).toLocaleDateString(lang, { month: "long", year: "numeric" });
+      } catch (e) { /* keep the ISO date */ }
+      rows.unshift(el("li", { class: "rv-banner-person rv-banner-journal" + (pub.status === "current" ? "" : " rv-earlier") }, [
+        el("span", { class: "rv-face rv-journal-face", "aria-hidden": "true" }, [icon(ICON_JOURNAL)]),
+        el("div", { class: "rv-banner-person-text" }, [
+          el("a", { class: "rv-banner-person-name", href: pub.url }, [el("cite", {}, [pub.journal])]),
+          el("span", { class: "rv-banner-person-meta" }, [
+            pub.version ? fill(S.detailsJournal, { version: pub.version, date: date }) : fill(S.detailsJournalNoVersion, { date: date }),
+          ]),
+          el("span", { class: "rv-banner-person-rec" }, [pub.reviews ? S.detailsJournalReviews : S.detailsJournalNoReviews]),
+        ]),
+      ]));
+    }
     var allow = reviewPolicy && reviewPolicy.protected && reviewPolicy.protected.allow;
     return el("div", { class: "rv-banner-details", id: id, hidden: detailsOpen ? null : "" }, [
       rows.length ? el("ul", { class: "rv-banner-people" }, rows) : null,
@@ -1196,7 +1236,8 @@
 
       if (st.key === "loading" || st.key === "error") return;
 
-      before(el("p", { class: "rv-banner-lede" }, ledeNodes(st)));
+      var lede = ledeNodes(st);
+      if (lede.length) before(el("p", { class: "rv-banner-lede" }, lede));
       before(hiddenLine());
       before(scaleRows(st));
       var did = "rv-banner-details-" + bi;
