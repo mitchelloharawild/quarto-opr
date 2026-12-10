@@ -410,7 +410,12 @@ async function appSlug(env: Env): Promise<string> {
   return app.slug;
 }
 
-/** Whether a discussion was written by this App's bot. */
+/**
+ * Whether a discussion was written by this App's bot. GitHub's GraphQL reference
+ * describes Bot.login only as "The username of the actor", without saying whether
+ * it carries the "[bot]" suffix that REST and git show, so both `slug` and
+ * `slug[bot]` are accepted (https://docs.github.com/en/graphql/reference/apps).
+ */
 const byApp = (author: any, slug: string) =>
   author?.__typename === 'Bot' && typeof author.login === 'string' && author.login.replace(/\[bot\]$/i, '').toLowerCase() === slug.toLowerCase();
 
@@ -424,6 +429,11 @@ const gql = (tok: string, query: string, variables: object) =>
     return j.data;
   });
 
+// Discussion.editor is "The actor who edited the comment" and lastEditedAt "The
+// moment the editor made the last edit"; closed and stateReason say whether it
+// was closed, and why (https://docs.github.com/en/graphql/reference/discussions).
+// The reference does not say whether a title-only edit sets them: see the manual
+// checks in README.md.
 const DISCUSSION = 'id number url createdAt updatedAt lastEditedAt closed stateReason body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
 
 /** How many discussions of a category are read at most. Past this the lookup is incomplete. */
@@ -504,6 +514,12 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 const HIDDEN_LABEL = 'opr-hidden';
 const HIDDEN_RE = /^\s*<!--\s*quarto-opr-hidden\s+(\{.*?\})\s*-->/;
 const REASONS = ['conduct', 'spam', 'off-topic'];
+// DiscussionComment.authorAssociation is a CommentAuthorAssociation
+// (https://docs.github.com/en/graphql/reference/discussions). OWNER is the
+// repository's owner, MEMBER a member of the organisation that owns it, and
+// COLLABORATOR someone invited to collaborate on it
+// (https://docs.github.com/en/graphql/reference/issues). MEMBER does not imply
+// write access, but only triage access or above can add the opr-hidden label.
 const MODERATORS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
 /**

@@ -55,9 +55,14 @@ ignores protected reviews closed as duplicates.
 
 `GET /reviews` counts one review per account: protected reviews by rid, named
 ones by login and, with `RID_KEY`, by rid too, so a named and a protected
-review from one account count once: the one most recently edited or created. Comments, such as a hide comment, do not count as edits. It also lists reviews
-labelled `opr-hidden` under `hidden`, flags reviews edited by someone other
-than their author, and returns the repo's policy. If the App's name (from `GET /app`, remembered for a day) can't be looked up, the index leaves out reviews claiming to be protected and adds `"incomplete": true`, as it does past 2,000 discussions.
+review from one account count once. The one kept is the one most recently
+edited or created; comments, such as a hide comment, don't count as edits.
+It also lists reviews labelled `opr-hidden` under `hidden`, flags reviews
+edited by someone other than their author, and returns the repo's policy.
+
+If the App's name (from `GET /app`, remembered for a day) can't be looked up,
+the index leaves out reviews that claim to be protected, logs it, and adds
+`"incomplete": true`; it does the same past 2,000 discussions.
 
 ### peer-review.json
 
@@ -169,3 +174,41 @@ npm run typecheck
 cp .env.example .env && npm run dev    # PUBLIC_URL=http://localhost:8080
 docker build -t opr-service .
 ```
+
+## Manual checks
+
+GitHub's documentation leaves a few behaviours open, so check them once with
+a real repository: public, Discussions on, the App installed, `RID_KEY` set,
+and `.github/peer-review.json` allowing protected reviews with
+`"minAccountAgeDays": 0`. Use two accounts: a maintainer (M) and a reviewer
+(R) with no access to the repository. After each step, reload the paper (the
+index is cached for 5 minutes: restart the service to skip the wait).
+
+1. **Create a protected review.** As R, tick "Protect my identity" and post.
+   The discussion's author is the App's bot. The banner shows "Protected
+   reviewer" with a code, not R's name.
+2. **Bot login.** Run `{ repository(owner:"o", name:"r") { discussions(last:1)
+   { nodes { author { __typename login } } } } }` in the GraphQL Explorer.
+   Note whether `login` is `<slug>` or `<slug>[bot]` (both are accepted).
+3. **Update it.** As R, change the review and post again. The same discussion
+   changes, with a "Review updated" comment. No second discussion appears.
+4. **Edit fields.** As M, edit the review's body on GitHub. Query the
+   discussion's `editor { login }` and `lastEditedAt`: both are set, and the
+   banner flags the review as edited by someone else. Edit only the title of
+   another discussion and note whether `lastEditedAt` changes.
+5. **One per account.** As R, post a named review of the same file. The
+   banner still counts R once, the newer review. Post the protected review
+   again: 409 `named_review_exists`. Delete the named review, then post the
+   protected one from two tabs at once: one discussion is updated, or a new
+   one appears closed as a duplicate and the banner ignores it.
+6. **Block.** Copy the review's rid into `blocked` and post again as R: 403
+   `blocked`. Remove it again.
+7. **Hide.** As M, add the `opr-hidden` label and comment
+   `<!-- quarto-opr-hidden {"reason":"conduct"} -->` with a sentence. The
+   review leaves the count and shows as hidden, "code of conduct", with the
+   sentence. Query the comment's `authorAssociation`: OWNER for a personal
+   repository, MEMBER for an organisation's. With step 5's named review
+   restored and hidden, the review counted for R does not change.
+8. **Unhide.** Remove the label. The review is counted again.
+9. **Reason from a collaborator.** Repeat step 7 as a collaborator with
+   triage access: `authorAssociation` is COLLABORATOR and the reason shows.
