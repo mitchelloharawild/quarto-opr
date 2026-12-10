@@ -1,0 +1,35 @@
+# The service behind Caddy, which gets and renews the HTTPS certificate.
+# Point the host's DNS at this machine, open ports 80 and 443, put this file,
+# Caddyfile, .env and app.pem in one folder, then: docker compose up -d
+services:
+  opr:
+    image: ghcr.io/mitchelloharawild/opr-service:${OPR_TAG:-latest}
+    # build: .   # to build from a checkout instead
+    env_file: .env
+    environment:
+      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/app.pem
+    volumes:
+      - ./app.pem:/run/secrets/app.pem:ro
+    read_only: true
+    init: true
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      OPR_HOST: ${OPR_HOST:-opr.nectric.com.au}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - opr
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

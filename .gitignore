@@ -1,6 +1,4 @@
 node_modules/
-.wrangler/
-.dev.vars
 example/_site/
 example/.quarto/
 *.html
@@ -9,3 +7,5 @@ example/.quarto/
 example/*_files/
 _dev/
 meetings/
+server/.env
+server/*.pem

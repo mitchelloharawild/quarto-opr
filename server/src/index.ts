@@ -1,0 +1,467 @@
+// quarto-opr service: GitHub sign-in for review pages, and the public review
+// index. Both use one GitHub App, the one installed on the paper repositories:
+//
+//   GET  /callback    GitHub returns here after sign-in. Checks the page's origin
+//                     against the repo's .github/peer-review.json and sends the
+//                     reader back with ?pr_code&pr_state&pr_ticket (or ?pr_error).
+//   POST /token       {code, code_verifier, repo, repo_id, ticket} -> a user token
+//                     limited to that one repository: {access_token, expires_in}.
+//   GET  /reviews     public, cached review index for the banner.
+//   GET  /categories  repo id and discussion categories, for the configurator.
+//   GET  /healthz
+//
+// Nothing is stored: tickets are signed, caches live in memory. Writing reviews
+// happens in the reader's browser against api.github.com with their own token.
+
+export interface Env {
+  GITHUB_APP_ID: string;
+  GITHUB_CLIENT_ID: string;
+  GITHUB_CLIENT_SECRET: string;
+  GITHUB_APP_PRIVATE_KEY: string; // PKCS#8 PEM
+  STATE_KEY: string; // HMAC key for sign-in tickets
+}
+
+const UA = 'quarto-opr-service';
+const API = 'https://api.github.com';
+const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+const FILE_RE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\\\0\s][^\\\0]*$/;
+const CAT_RE = /^[^\0\n]{1,100}$/;
+const TICKET_TTL = 600_000;
+const CACHE_TTL = 300_000;
+
+const enc = new TextEncoder();
+
+// ---- small helpers ------------------------------------------------------------
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const html = (status: number, title: string, body: string) =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 16px}</style></head><body><h1>${esc(title)}</h1>${body}</body></html>`,
+    { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
+  );
+const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra } });
+const redirect = (to: string) => new Response(null, { status: 302, headers: { Location: to, 'Cache-Control': 'no-store' } });
+
+const b64url = (b: ArrayBuffer | Uint8Array | string) => {
+  const u = typeof b === 'string' ? enc.encode(b) : new Uint8Array(b);
+  let s = '';
+  for (const c of u) s += String.fromCharCode(c);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const sha256 = async (s: string) => b64url(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const hmac = async (key: string, data: string) =>
+  new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), enc.encode(data)));
+
+function equal(a: Uint8Array, b: Uint8Array): boolean {
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return d === 0;
+}
+
+/** A small in-memory cache with expiry; the oldest entry goes when it is full. */
+class Cache<V> {
+  map = new Map<string, { v: V; exp: number }>();
+  max: number;
+  constructor(max = 1000) {
+    this.max = max;
+  }
+  get(k: string): V | undefined {
+    const e = this.map.get(k);
+    if (!e) return undefined;
+    if (e.exp > Date.now()) return e.v;
+    this.map.delete(k);
+    return undefined;
+  }
+  set(k: string, v: V, ttl = CACHE_TTL) {
+    this.map.delete(k);
+    if (this.map.size >= this.max) this.map.delete(this.map.keys().next().value!);
+    this.map.set(k, { v, exp: Date.now() + ttl });
+  }
+  delete(k: string) {
+    this.map.delete(k);
+  }
+}
+
+const originsCache = new Cache<string[]>();
+const reviewsCache = new Cache<string>();
+const tokens = new Cache<string>();
+
+/** Clear every cache (tests). */
+export function resetCaches() {
+  for (const c of [originsCache, reviewsCache, tokens]) c.map.clear();
+}
+
+// ---- allowed origins (.github/peer-review.json) ---------------------------------
+
+/** An origin a page may sign in from: https, or http on localhost/127.0.0.1. */
+export function validOrigin(s: unknown): string | undefined {
+  if (typeof s !== 'string') return undefined;
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(u.hostname))) return u.origin;
+  } catch {}
+  return undefined;
+}
+
+/** The `origins` of a peer-review.json file, normalised; [] if it is invalid. */
+export function parseOrigins(text: string): string[] {
+  try {
+    const j = JSON.parse(text);
+    if (!Array.isArray(j?.origins)) return [];
+    return j.origins.map(validOrigin).filter((o: string | undefined): o is string => !!o);
+  } catch {
+    return [];
+  }
+}
+
+async function repoOrigins(repo: string): Promise<string[]> {
+  const key = repo.toLowerCase();
+  const hit = originsCache.get(key);
+  if (hit) return hit;
+  let list: string[] = [];
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/HEAD/.github/peer-review.json`, { headers: { 'User-Agent': UA } });
+    if (r.ok) list = parseOrigins(await r.text());
+  } catch {}
+  originsCache.set(key, list);
+  return list;
+}
+
+// ---- sign-in ----------------------------------------------------------------------
+
+// The page's state, passed through GitHub untouched: base64url(JSON). The page
+// checks its nonce on return; here it only says where to go and for which repo.
+interface PageState {
+  repo: string;
+  repo_id: number;
+  return_to: string;
+}
+
+function readState(s: string): PageState | undefined {
+  if (!s || s.length > 4096) return undefined;
+  try {
+    const j = JSON.parse(new TextDecoder().decode(unb64url(s)));
+    if (typeof j?.repo !== 'string' || !REPO_RE.test(j.repo)) return undefined;
+    if (!Number.isSafeInteger(j.repo_id) || j.repo_id <= 0) return undefined;
+    if (typeof j.return_to !== 'string' || !/^https?:\/\//.test(j.return_to)) return undefined;
+    new URL(j.return_to);
+    return j;
+  } catch {
+    return undefined;
+  }
+}
+
+// A ticket ties a code to the repo, repo id and origin that /callback checked,
+// so /token cannot be asked to limit it to anything else.
+interface Ticket {
+  repo: string; // lower case
+  id: number;
+  origin: string;
+  code: string; // sha256 of the code
+  exp: number;
+}
+
+async function sealTicket(key: string, t: Ticket) {
+  const body = b64url(JSON.stringify(t));
+  return `${body}.${b64url(await hmac(key, body))}`;
+}
+
+async function openTicket(key: string, s: unknown): Promise<Ticket | undefined> {
+  if (typeof s !== 'string') return undefined;
+  const [body, sig, extra] = s.split('.');
+  if (!body || !sig || extra !== undefined) return undefined;
+  try {
+    if (!equal(await hmac(key, body), unb64url(sig))) return undefined;
+    const t = JSON.parse(new TextDecoder().decode(unb64url(body)));
+    return typeof t?.exp === 'number' && t.exp > Date.now() ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function callback(url: URL, env: Env): Promise<Response> {
+  const raw = url.searchParams.get('state') ?? '';
+  const st = readState(raw);
+  if (!st) return html(400, 'Sign-in could not continue', '<p>The sign-in link was incomplete. Go back to the paper and sign in again.</p>');
+  const back = new URL(st.return_to);
+  back.hash = '';
+  const origin = validOrigin(back.origin);
+  const send = (params: Record<string, string>) => {
+    for (const [k, v] of Object.entries(params)) back.searchParams.set(k, v);
+    back.searchParams.set('pr_state', raw);
+    return redirect(back.toString());
+  };
+  if (!origin || !(await repoOrigins(st.repo)).includes(origin)) {
+    if (!origin) return html(400, 'Sign-in could not continue', `<p><code>${esc(back.origin)}</code> cannot sign in: use <code>https:</code>, or <code>http:</code> only on localhost.</p>`);
+    return send({ pr_error: 'origin_not_declared' });
+  }
+  const error = url.searchParams.get('error');
+  if (error) return send({ pr_error: error === 'access_denied' ? 'access_denied' : 'failed' });
+  const code = url.searchParams.get('code');
+  if (!code) return send({ pr_error: 'failed' });
+  const ticket = await sealTicket(env.STATE_KEY, { repo: st.repo.toLowerCase(), id: st.repo_id, origin, code: await sha256(code), exp: Date.now() + TICKET_TTL });
+  return send({ pr_code: code, pr_ticket: ticket });
+}
+
+const cors = (o: string) => ({
+  'Access-Control-Allow-Origin': o,
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Max-Age': '600',
+  Vary: 'Origin',
+});
+
+async function token(req: Request, url: URL, env: Env): Promise<Response> {
+  const o = req.headers.get('Origin') ?? '';
+  let b: any;
+  try {
+    b = await req.json();
+  } catch {
+    b = undefined;
+  }
+  const t = await openTicket(env.STATE_KEY, b?.ticket);
+  const repo = typeof b?.repo === 'string' ? b.repo : '';
+  const code = typeof b?.code === 'string' ? b.code : '';
+  const verifier = typeof b?.code_verifier === 'string' ? b.code_verifier : '';
+  if (!t || !o || t.origin !== o || t.repo !== repo.toLowerCase() || t.id !== b?.repo_id || !code || t.code !== (await sha256(code))) {
+    // CORS only for the origin the ticket was made for, so others can't read the reply.
+    return json(400, { error: 'invalid_ticket' }, t && t.origin === o ? cors(o) : {});
+  }
+  const h = cors(o);
+  const fail = (status: number, error: string) => json(status, { error }, h);
+  try {
+    // 1. The code, with the page's PKCE verifier, for the reader's token.
+    const r = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA },
+      body: JSON.stringify({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        code,
+        code_verifier: verifier,
+        redirect_uri: `${url.origin}/callback`,
+      }),
+    });
+    const x: any = await r.json().catch(() => ({}));
+    if (!r.ok || !x.access_token) return fail(400, typeof x.error === 'string' ? x.error : 'exchange_failed');
+
+    // 2. A copy of it that reaches only this repository. GitHub refuses when the
+    //    App is not installed there.
+    const [owner] = repo.split('/');
+    const s = await fetch(`${API}/applications/${env.GITHUB_CLIENT_ID}/token/scoped`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+        'Content-Type': 'application/json',
+        'User-Agent': UA,
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      body: JSON.stringify({ access_token: x.access_token, target: owner, repository_ids: [t.id] }),
+    });
+    const sj: any = await s.json().catch(() => ({}));
+    if (!s.ok || !sj.token) {
+      console.error(`token ${repo}: scoping failed ${s.status} ${sj?.message ?? ''}`);
+      return fail(403, 'scope_check_failed');
+    }
+
+    // 3. The repo id must be the repo the origin check was done for.
+    const g = await fetch(`${API}/repositories/${t.id}`, {
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${sj.token}`, 'User-Agent': UA, 'X-GitHub-Api-Version': '2022-11-28' },
+    });
+    const gj: any = await g.json().catch(() => ({}));
+    if (!g.ok || String(gj.full_name ?? '').toLowerCase() !== t.repo) {
+      console.error(`token ${repo}: repository ${t.id} is ${gj?.full_name ?? g.status}`);
+      return fail(403, 'scope_check_failed');
+    }
+
+    const expiresIn = Number(x.expires_in) || 0;
+    return json(200, { access_token: sj.token, token_type: 'bearer', ...(expiresIn ? { expires_in: expiresIn } : {}) }, h);
+  } catch (e) {
+    console.error(`token ${repo}: ${(e as Error).message}`);
+    return fail(502, 'github_unreachable');
+  }
+}
+
+// ---- GitHub App (installation tokens) -----------------------------------------------
+
+/** A 9-minute App JWT (RS256), backdated a minute for clock drift. */
+async function appJwt(env: Env): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const der = Uint8Array.from(atob(env.GITHUB_APP_PRIVATE_KEY.replace(/-----[^-]+-----|\s|\\n/g, '')), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = b64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: String(env.GITHUB_APP_ID) }));
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(`${head}.${claims}`));
+  return `${head}.${claims}.${b64url(sig)}`;
+}
+
+class GhError extends Error {
+  status: number;
+  constructor(status: number, msg: string) {
+    super(msg);
+    this.status = status;
+  }
+}
+
+async function gh(tok: string, method: string, path: string, body?: unknown): Promise<any> {
+  const r = await fetch(API + path, {
+    method,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${tok}`,
+      'User-Agent': UA,
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new GhError(r.status, `${method} ${path}: ${r.status} ${j?.message ?? ''}`);
+  return j;
+}
+
+/** Installation token for a repo, reused until five minutes before it expires. */
+async function installToken(env: Env, repo: string): Promise<string> {
+  const key = repo.toLowerCase();
+  const hit = tokens.get(key);
+  if (hit) return hit;
+  const jwt = await appJwt(env);
+  const inst = await gh(jwt, 'GET', `/repos/${repo}/installation`);
+  const t = await gh(jwt, 'POST', `/app/installations/${inst.id}/access_tokens`);
+  tokens.set(key, t.token, Math.max(0, Date.parse(t.expires_at) - Date.now() - 300_000));
+  return t.token;
+}
+
+// ---- public review index (GET /reviews) ---------------------------------------------
+
+const META_RE = /^\s*<!--\s*quarto-(?:opr|reviewer)\s+(\{.*?\})\s*-->/;
+
+async function listReviews(env: Env, repo: string, category: string, file: string) {
+  const tok = await installToken(env, repo);
+  const [owner, name] = repo.split('/');
+  const q = (query: string, variables: object) => gh(tok, 'POST', '/graphql', { query, variables }).then((j) => {
+    if (j.errors?.length) throw new GhError(j.errors.some((e: any) => e.type === 'NOT_FOUND') ? 404 : 502, String(j.errors[0].message));
+    return j.data;
+  });
+  const cats = await q('query($o:String!,$n:String!){repository(owner:$o,name:$n){isPrivate discussionCategories(first:50){nodes{id name slug}}}}', { o: owner, n: name });
+  // The index is public: never expose a private repository's reviews.
+  if (!cats.repository || cats.repository.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
+  const want = category.toLowerCase();
+  const cat = cats.repository?.discussionCategories?.nodes?.find((c: any) => c.name.toLowerCase() === want || c.slug.toLowerCase() === want);
+  if (!cat) throw new GhError(404, `discussion category "${category}" not found in ${repo}`);
+  const d = await q(
+    'query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body comments{totalCount} author{login avatarUrl}}}}}',
+    { o: owner, n: name, c: cat.id },
+  );
+  const seen = new Set<string>();
+  const reviewers: object[] = [];
+  for (const n of d.repository?.discussions?.nodes ?? []) {
+    let meta: any;
+    try {
+      const m = META_RE.exec(n.body ?? '');
+      meta = m && JSON.parse(m[1]);
+    } catch {}
+    if (!meta || meta.file !== file || !n.author?.login || seen.has(n.author.login)) continue;
+    seen.add(n.author.login);
+    reviewers.push({
+      login: n.author.login,
+      avatar: n.author.avatarUrl,
+      url: n.url,
+      number: n.number,
+      recommendation: meta.recommendation ?? null,
+      coi: !!meta.coi,
+      coiText: typeof meta.coiText === 'string' ? meta.coiText : '',
+      version: meta.version ?? null,
+      commit: meta.commit ?? null,
+      created: n.createdAt ?? null,
+      updated: n.updatedAt,
+      replies: Number(n.comments?.totalCount) || 0,
+      body: typeof n.body === 'string' ? n.body : '',
+    });
+  }
+  return { count: reviewers.length, reviewers };
+}
+
+const PUBLIC = { 'Access-Control-Allow-Origin': '*' };
+
+async function reviews(url: URL, env: Env): Promise<Response> {
+  const repo = url.searchParams.get('repo') ?? '';
+  const file = url.searchParams.get('file') ?? '';
+  const category = url.searchParams.get('category') || 'General';
+  if (!REPO_RE.test(repo)) return json(400, { error: 'invalid repo' }, PUBLIC);
+  if (!file || file.length > 300 || !FILE_RE.test(file)) return json(400, { error: 'invalid file' }, PUBLIC);
+  if (!CAT_RE.test(category)) return json(400, { error: 'invalid category' }, PUBLIC);
+  const key = `${repo.toLowerCase()}\n${category.toLowerCase()}\n${file}`;
+  const ok = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300', ...PUBLIC } });
+  const hit = reviewsCache.get(key);
+  if (hit) return ok(hit);
+  try {
+    const body = JSON.stringify(await listReviews(env, repo, category, file));
+    reviewsCache.set(key, body);
+    return ok(body);
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) {
+      tokens.delete(repo.toLowerCase());
+      return json(404, { error: `not found: the GitHub App must be installed on ${repo}, and the category must exist` }, PUBLIC);
+    }
+    console.error(`reviews ${repo}: ${(e as Error).message}`);
+    return json(502, { error: 'GitHub error' }, PUBLIC);
+  }
+}
+
+/** Public repository facts the configurator needs: numeric id and discussion categories. */
+async function categories(url: URL, env: Env): Promise<Response> {
+  const repo = url.searchParams.get('repo') ?? '';
+  if (!REPO_RE.test(repo)) return json(400, { error: 'invalid repo' }, PUBLIC);
+  try {
+    const tok = await installToken(env, repo);
+    const [owner, name] = repo.split('/');
+    const j = await gh(tok, 'POST', '/graphql', {
+      query: 'query($o:String!,$n:String!){repository(owner:$o,name:$n){databaseId isPrivate hasDiscussionsEnabled discussionCategories(first:50){nodes{name slug emoji description}}}}',
+      variables: { o: owner, n: name },
+    });
+    const r = j.data?.repository;
+    if (!r || r.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
+    return json(200, { repo, repoId: r.databaseId, discussions: r.hasDiscussionsEnabled, categories: r.discussionCategories.nodes }, PUBLIC);
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) {
+      tokens.delete(repo.toLowerCase());
+      return json(404, { error: `not found: ${repo} must be public with the GitHub App installed` }, PUBLIC);
+    }
+    console.error(`categories ${repo}: ${(e as Error).message}`);
+    return json(502, { error: 'GitHub error' }, PUBLIC);
+  }
+}
+
+// ---- routing ------------------------------------------------------------------------
+
+export async function handle(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const route = `${req.method} ${url.pathname}`;
+  try {
+    switch (route) {
+      case 'GET /healthz':
+        return new Response('ok', { headers: { 'Content-Type': 'text/plain' } });
+      case 'GET /reviews':
+        return await reviews(url, env);
+      case 'GET /categories':
+        return await categories(url, env);
+      case 'GET /callback':
+        return await callback(url, env);
+      case 'POST /token':
+        return await token(req, url, env);
+      case 'OPTIONS /token': {
+        // Preflight grants nothing by itself: /token checks the origin against the ticket.
+        const o = req.headers.get('Origin');
+        return new Response(null, { status: 204, headers: o ? cors(o) : {} });
+      }
+    }
+    return new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+  } catch (e) {
+    console.error(`${route}: ${(e as Error).message}`);
+    return json(500, { error: 'internal error' });
+  }
+}

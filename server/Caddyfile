@@ -1,0 +1,4 @@
+{$OPR_HOST} {
+	encode gzip
+	reverse_proxy opr:8080
+}

@@ -1,0 +1,294 @@
+import { afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { handle, parseOrigins, resetCaches, validOrigin } from '../src/index.ts';
+
+const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
+const env = {
+  GITHUB_APP_ID: '123',
+  GITHUB_CLIENT_ID: 'cid',
+  GITHUB_CLIENT_SECRET: 'sec',
+  GITHUB_APP_PRIVATE_KEY: `-----BEGIN PRIVATE KEY-----\n${pkcs8}\n-----END PRIVATE KEY-----`,
+  STATE_KEY: 'k'.repeat(32),
+};
+const S = 'https://opr.test';
+const call = (path: string, init?: RequestInit) => handle(new Request(S + path, init), env);
+
+const realFetch = globalThis.fetch;
+let calls: { url: string; init?: RequestInit }[] = [];
+function mock(routes: Record<string, (init?: RequestInit) => Response>) {
+  calls = [];
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    const url = String(input?.url ?? input);
+    calls.push({ url, init });
+    const f = Object.entries(routes).find(([k]) => url.startsWith(k));
+    return f ? f[1](init) : new Response('not found', { status: 404 });
+  }) as typeof fetch;
+}
+beforeEach(() => resetCaches());
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+// ---- sign-in ----
+
+const PAGE = 'https://paper.example.org';
+const ORIGINS = 'https://raw.githubusercontent.com/o/r/HEAD/.github/peer-review.json';
+const stateFor = (o: Record<string, unknown> = {}) =>
+  Buffer.from(JSON.stringify({ repo: 'o/r', repo_id: 42, return_to: `${PAGE}/a.html?review=1#frag`, nonce: 'n', ...o })).toString('base64url');
+const declared = (origins: string[] = [PAGE]) => ({ [ORIGINS]: () => Response.json({ origins }) });
+const back = (r: Response) => new URL(r.headers.get('location')!);
+
+async function signIn(code = 'c0de', state = stateFor()) {
+  const r = await call(`/callback?code=${code}&state=${state}`);
+  return back(r).searchParams.get('pr_ticket')!;
+}
+const tokenCall = (body: Record<string, unknown>, origin = PAGE) =>
+  call('/token', { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const githubOk = (fullName = 'o/r') => ({
+  'https://github.com/login/oauth/access_token': () => Response.json({ access_token: 'user', expires_in: 28800, refresh_token: 'rt' }),
+  'https://api.github.com/applications/cid/token/scoped': () => Response.json({ token: 'scoped' }),
+  'https://api.github.com/repositories/42': () => Response.json({ id: 42, full_name: fullName }),
+});
+
+test('healthz', async () => {
+  const r = await call('/healthz');
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), 'ok');
+});
+
+test('callback: a bad state is a page, not a redirect', async () => {
+  mock(declared());
+  for (const st of ['', 'garbage', stateFor({ repo: 'a/b/c' }), stateFor({ repo_id: 'x' }), stateFor({ return_to: 'javascript:alert(1)' })]) {
+    const r = await call(`/callback?code=c&state=${st}`);
+    assert.equal(r.status, 400);
+    assert.equal(r.headers.get('location'), null);
+  }
+});
+
+test('callback: an undeclared origin goes back with origin_not_declared', async () => {
+  mock(declared(['https://other.example']));
+  const st = stateFor();
+  const u = back(await call(`/callback?code=c&state=${st}`));
+  assert.equal(u.origin, PAGE);
+  assert.equal(u.searchParams.get('pr_error'), 'origin_not_declared');
+  assert.equal(u.searchParams.get('pr_state'), st);
+  assert.equal(u.searchParams.get('pr_code'), null);
+});
+
+test('callback: plain http is refused outside localhost, even if listed', async () => {
+  mock(declared(['http://paper.example.org']));
+  const r = await call(`/callback?code=c&state=${stateFor({ return_to: 'http://paper.example.org/a' })}`);
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.get('location'), null);
+});
+
+test('callback: denied sign-in goes back with access_denied', async () => {
+  mock(declared());
+  const u = back(await call(`/callback?error=access_denied&state=${stateFor()}`));
+  assert.equal(u.searchParams.get('pr_error'), 'access_denied');
+});
+
+test('callback: returns the code, state and ticket, keeping the query and dropping the hash', async () => {
+  mock(declared([PAGE, 'http://localhost:4200']));
+  const st = stateFor();
+  const u = back(await call(`/callback?code=c0de&state=${st}`));
+  assert.equal(u.origin + u.pathname, `${PAGE}/a.html`);
+  assert.equal(u.hash, '');
+  assert.equal(u.searchParams.get('review'), '1');
+  assert.equal(u.searchParams.get('pr_code'), 'c0de');
+  assert.equal(u.searchParams.get('pr_state'), st);
+  assert.ok(u.searchParams.get('pr_ticket')!.includes('.'));
+  // origins are cached
+  await call(`/callback?code=c&state=${st}`);
+  assert.equal(calls.filter((c) => c.url === ORIGINS).length, 1);
+});
+
+test('token: exchanges, limits to the repository and checks it', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  mock(githubOk());
+  const r = await tokenCall({ code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), PAGE);
+  assert.deepEqual(await r.json(), { access_token: 'scoped', token_type: 'bearer', expires_in: 28800 });
+
+  const ex = JSON.parse(String(calls[0].init!.body));
+  assert.equal(ex.code, 'c0de');
+  assert.equal(ex.code_verifier, 'v');
+  assert.equal(ex.client_secret, 'sec');
+  assert.equal(ex.redirect_uri, `${S}/callback`);
+  const sc = calls[1];
+  assert.equal((sc.init!.headers as any).Authorization, `Basic ${btoa('cid:sec')}`);
+  assert.deepEqual(JSON.parse(String(sc.init!.body)), { access_token: 'user', target: 'o', repository_ids: [42] });
+  assert.equal((calls[2].init!.headers as any).Authorization, 'Bearer scoped');
+});
+
+test('token: a ticket only works for its own code, repo, id and origin', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  mock(githubOk());
+  const good = { code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket };
+  for (const [body, origin] of [
+    [{ ...good, ticket: 'x.y' }, PAGE],
+    [{ ...good, ticket: undefined }, PAGE],
+    [{ ...good, code: 'other' }, PAGE],
+    [{ ...good, repo: 'o/other' }, PAGE],
+    [{ ...good, repo_id: 43 }, PAGE],
+    [good, 'https://evil.example'],
+  ] as const) {
+    const r = await tokenCall(body, origin);
+    assert.equal(r.status, 400);
+    assert.equal(((await r.json()) as any).error, 'invalid_ticket');
+  }
+  assert.equal(calls.length, 0);
+  // no CORS for another origin, so it cannot read the reply
+  const r = await tokenCall(good, 'https://evil.example');
+  assert.equal(r.headers.get('access-control-allow-origin'), null);
+  // repo names are not case sensitive
+  assert.equal((await tokenCall({ ...good, repo: 'O/R' })).status, 200);
+});
+
+test('token: expired tickets are refused', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  const real = Date.now;
+  Date.now = () => real() + 601_000;
+  try {
+    const r = await tokenCall({ code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket });
+    assert.equal(((await r.json()) as any).error, 'invalid_ticket');
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('token: GitHub exchange errors pass through', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  mock({ 'https://github.com/login/oauth/access_token': () => Response.json({ error: 'bad_verification_code' }) });
+  const r = await tokenCall({ code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket });
+  assert.equal(r.status, 400);
+  assert.equal(((await r.json()) as any).error, 'bad_verification_code');
+});
+
+test('token: scope_check_failed when the App is not installed', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  mock({ ...githubOk(), 'https://api.github.com/applications/cid/token/scoped': () => Response.json({ message: 'Unprocessable' }, { status: 422 }) });
+  const r = await tokenCall({ code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket });
+  assert.equal(r.status, 403);
+  assert.equal(((await r.json()) as any).error, 'scope_check_failed');
+});
+
+test('token: scope_check_failed when the id belongs to another repository', async () => {
+  mock(declared());
+  const ticket = await signIn();
+  mock(githubOk('someone/else'));
+  const r = await tokenCall({ code: 'c0de', code_verifier: 'v', repo: 'o/r', repo_id: 42, ticket });
+  assert.equal(((await r.json()) as any).error, 'scope_check_failed');
+});
+
+test('token: preflight', async () => {
+  const r = await call('/token', { method: 'OPTIONS', headers: { Origin: PAGE } });
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get('access-control-allow-origin'), PAGE);
+});
+
+test('origins: parsing and validation', () => {
+  assert.deepEqual(parseOrigins('{"origins": ["https://a.org/x", "http://localhost:4200", "http://b.org", "nope", 3]}'), ['https://a.org', 'http://localhost:4200']);
+  assert.deepEqual(parseOrigins('not json'), []);
+  assert.deepEqual(parseOrigins('{"origins": "https://a.org"}'), []);
+  assert.equal(validOrigin('http://127.0.0.1:8000/x'), 'http://127.0.0.1:8000');
+  assert.equal(validOrigin('ftp://a.org'), undefined);
+});
+
+// ---- review index ----
+
+const meta = (file: string, rec = 'minor', extra: Record<string, unknown> = {}) =>
+  `<!-- quarto-opr ${JSON.stringify({ v: 1, file, recommendation: rec, ...extra })} -->\n| | |\n\n<!-- quarto-opr:review -->\n\nReview body text.\n`;
+const node = (n: number, login: string, body: string, updatedAt = '2026-01-01T00:00:00Z', replies = 0) => ({
+  number: n, url: `https://github.com/o/r/discussions/${n}`, createdAt: updatedAt, updatedAt, body,
+  comments: { totalCount: replies },
+  author: { login, avatarUrl: `https://a/${login}` },
+});
+function ghMock(nodes: unknown[], opts: { installed?: boolean; cats?: unknown[] } = {}) {
+  mock({
+    'https://api.github.com/repos/o/r/installation': () => (opts.installed === false ? new Response('{"message":"Not Found"}', { status: 404 }) : Response.json({ id: 7 })),
+    'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
+    'https://api.github.com/graphql': () => Response.json({ data: { repository: { discussionCategories: { nodes: opts.cats ?? [{ id: 'C1', name: 'Reviews', slug: 'reviews' }] }, discussions: { nodes } } } }),
+  });
+}
+
+test('reviews: counts, dedupes per author and filters by file', async () => {
+  const legacyMeta = `<!-- quarto-reviewer ${JSON.stringify({ v: 1, file: 'paper.qmd', recommendation: 'accept' })} -->\n| | |\n\n<!-- quarto-reviewer:review -->\n\nLegacy review.\n`;
+  ghMock([
+    node(5, 'ann', meta('paper.qmd', 'major', { coi: true, coiText: 'Advisor', version: '0.2' }), '2026-01-02T00:00:00Z', 3),
+    node(4, 'bob', meta('other.qmd')),
+    node(3, 'ann', meta('paper.qmd')),
+    node(2, 'cy', 'no metadata'),
+    node(1, 'dee', legacyMeta),
+  ]);
+  const r = await call('/reviews?repo=o/r&file=paper.qmd&category=reviews');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  const j: any = await r.json();
+  assert.equal(j.count, 2);
+  assert.deepEqual(j.reviewers.map((x: any) => [x.login, x.number, x.recommendation]), [['ann', 5, 'major'], ['dee', 1, 'accept']]);
+  assert.equal(j.reviewers[0].avatar, 'https://a/ann');
+  assert.equal(j.reviewers[0].coi, true);
+  assert.equal(j.reviewers[0].coiText, 'Advisor');
+  assert.equal(j.reviewers[0].version, '0.2');
+  assert.equal(j.reviewers[0].replies, 3);
+  assert.ok(j.reviewers[0].body.includes('Review body text.'));
+  assert.ok(j.reviewers[1].body.includes('Legacy review.'));
+  // the JWT is signed with the App key
+  const jwt = String((calls[0].init!.headers as any).Authorization).slice(7);
+  assert.equal(JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).iss, '123');
+  // cached: a second call reaches nothing
+  const n = calls.length;
+  assert.equal((await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')).status, 200);
+  assert.equal(calls.length, n);
+});
+
+test('reviews: category not found is 404', async () => {
+  ghMock([], { cats: [{ id: 'C2', name: 'Other', slug: 'other' }] });
+  const r = await call('/reviews?repo=o/r&file=paper.qmd&category=Nope');
+  assert.equal(r.status, 404);
+  assert.ok(((await r.json()) as any).error);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+});
+
+test('reviews: App not installed is 404', async () => {
+  ghMock([], { installed: false });
+  assert.equal((await call('/reviews?repo=o/r&file=paper.qmd')).status, 404);
+});
+
+test('reviews: validates repo and file', async () => {
+  assert.equal((await call('/reviews?repo=bad&file=a.qmd')).status, 400);
+  assert.equal((await call('/reviews?repo=o/r')).status, 400);
+  assert.equal((await call('/reviews?repo=o/r&file=../x.qmd')).status, 400);
+  assert.equal((await call('/reviews?repo=o/r&file=/etc/x')).status, 400);
+});
+
+test('categories: lists the repo id and discussion categories', async () => {
+  mock({
+    'https://api.github.com/repos/o/r/installation': () => Response.json({ id: 7 }),
+    'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
+    'https://api.github.com/graphql': () => Response.json({ data: { repository: { databaseId: 42, isPrivate: false, hasDiscussionsEnabled: true, discussionCategories: { nodes: [{ name: 'General', slug: 'general', emoji: ':speech_balloon:', description: '' }] } } } }),
+  });
+  const r = await call('/categories?repo=o/r');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  const j: any = await r.json();
+  assert.equal(j.repoId, 42);
+  assert.deepEqual(j.categories.map((c: any) => c.name), ['General']);
+});
+
+test('categories: validates repo', async () => {
+  assert.equal((await call('/categories?repo=bad')).status, 400);
+});
+
+test('unknown routes are 404', async () => {
+  assert.equal((await call('/auth/login')).status, 404);
+  assert.equal((await call('/token')).status, 404);
+});

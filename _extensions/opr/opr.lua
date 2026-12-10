@@ -2,9 +2,9 @@
 -- as JSON, renders the peer-review banner, and loads the reviewer-mode assets.
 -- review.js reads the JSON config and the rv-block ids written here.
 
-local DEFAULT_SERVICE = "https://opr.nectric.com.au"   -- review index (/reviews)
-local DEFAULT_SIGNIN = "https://opr.feverest.workers.dev" -- shared sign-in Worker
-local DEFAULT_CLIENT_ID = "Iv23liLNA0bBYs7JayJ2"                -- its GitHub App (OPR coordinator)
+-- The quarto-opr service (server/): sign-in and the review index, for one GitHub App.
+local DEFAULT_SERVICE = "https://opr.nectric.com.au"
+local DEFAULT_CLIENT_ID = ""  -- TODO: that App's client ID (Iv23…)
 local DEFAULT_CATEGORY = "General"
 
 local S = {
@@ -102,13 +102,14 @@ local function config(meta)
     for k, v in pairs(r.strings) do strings[k] = str(v) end
   end
   local open = bool(r.open, true)
+  local service = (text(r.service) or DEFAULT_SERVICE):gsub("/+$", "")
   return {
     repo = repo,
     -- Only needed to take reviews, so a closed paper does no lookup.
     repoId = open and repo_id(r, repo) or nil,
     category = text(r.category) or DEFAULT_CATEGORY,
-    service = (text(r.service) or DEFAULT_SERVICE):gsub("/+$", ""),
-    signin = (text(r.signin) or DEFAULT_SIGNIN):gsub("/+$", ""),
+    service = service,
+    signin = (text(r.signin) or service):gsub("/+$", ""),
     clientId = text(r["client-id"]) or DEFAULT_CLIENT_ID,
     open = open,
     guide = text(r.guide),

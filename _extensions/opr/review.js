@@ -688,7 +688,7 @@
   }
 
   // ---- Auth -------------------------------------------------------------------
-  // Sign-in goes through the shared sign-in Worker (`signin:`). GitHub sends the
+  // Sign-in goes through the quarto-opr service (`signin:`, by default `service:`). GitHub sends the
   // reader to <signin>/callback, which checks that this page's origin is listed in
   // the repo's .github/peer-review.json and returns here with
   // ?pr_code=…&pr_state=…&pr_ticket=… (or ?pr_error=…&pr_state=…). The page then
