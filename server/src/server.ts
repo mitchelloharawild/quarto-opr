@@ -29,7 +29,14 @@ const env: Env = {
   GITHUB_APP_PRIVATE_KEY: createPrivateKey(pem).export({ type: 'pkcs8', format: 'pem' }).toString(),
   // Tickets live for ten minutes, so a key made at startup is fine for one instance.
   STATE_KEY: process.env.STATE_KEY?.trim() || randomBytes(32).toString('base64'),
+  // Protected reviews need a fixed key: a new one would give every reviewer a new id.
+  RID_KEY: process.env.RID_KEY?.trim() || undefined,
 };
+if (env.RID_KEY && env.RID_KEY.length < 32) {
+  console.error('RID_KEY is too short; use at least 32 random characters (openssl rand -base64 32).');
+  process.exit(1);
+}
+if (!env.RID_KEY) console.log('RID_KEY is not set: protected reviews are off.');
 
 // The address readers reach the service at. GitHub's redirect_uri is built from
 // it, so it must match the GitHub App's callback URL.

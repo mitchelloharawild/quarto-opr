@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, parseOrigins, resetCaches, validOrigin } from '../src/index.ts';
+import { handle, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
 
 const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
@@ -291,4 +291,42 @@ test('categories: validates repo', async () => {
 test('unknown routes are 404', async () => {
   assert.equal((await call('/auth/login')).status, 404);
   assert.equal((await call('/token')).status, 404);
+});
+
+// ---- policy and reviewer ids ----
+
+test('policy: protected reviews are off unless allowed', () => {
+  assert.deepEqual(parsePolicy('{"origins": ["https://a.org"]}'), { origins: ['https://a.org'], protected: { allow: false, minAccountAgeDays: 90 }, blocked: [] });
+  assert.deepEqual(parsePolicy('not json'), { origins: [], protected: { allow: false, minAccountAgeDays: 90 }, blocked: [] });
+  assert.equal(parsePolicy('{"protected": {"allow": "yes"}}').protected.allow, false);
+  assert.equal(parsePolicy('{"protected": true}').protected.allow, false);
+});
+
+test('policy: minAccountAgeDays defaults to 90 and must be a non-negative number', () => {
+  assert.deepEqual(parsePolicy('{"protected": {"allow": true}}').protected, { allow: true, minAccountAgeDays: 90 });
+  assert.deepEqual(parsePolicy('{"protected": {"allow": true, "minAccountAgeDays": 180}}').protected, { allow: true, minAccountAgeDays: 180 });
+  assert.equal(parsePolicy('{"protected": {"allow": true, "minAccountAgeDays": 0}}').protected.minAccountAgeDays, 0);
+  assert.equal(parsePolicy('{"protected": {"allow": true, "minAccountAgeDays": 30.7}}').protected.minAccountAgeDays, 30);
+  for (const bad of ['-1', '"180"', 'null']) {
+    assert.equal(parsePolicy(`{"protected": {"allow": true, "minAccountAgeDays": ${bad}}}`).protected.minAccountAgeDays, 90);
+  }
+});
+
+test('policy: blocked keeps full reviewer ids only, with or without rid:', () => {
+  const a = 'a'.repeat(64), b = 'B'.repeat(64);
+  const p = parsePolicy(JSON.stringify({ blocked: [a, `rid:${b}`, 'rid:a3f9', 'a3f9c2', 7, a] }));
+  assert.deepEqual(p.blocked, [a, 'b'.repeat(64)]);
+  assert.deepEqual(parsePolicy('{"blocked": "x"}').blocked, []);
+});
+
+test('reviewer ids: stable per repository and user, different across both and keys', async () => {
+  const r = await reviewerId('key', 42, 1001);
+  assert.match(r, /^[0-9a-f]{64}$/);
+  assert.equal(await reviewerId('key', 42, 1001), r);
+  assert.notEqual(await reviewerId('key', 43, 1001), r);
+  assert.notEqual(await reviewerId('key', 42, 1002), r);
+  assert.notEqual(await reviewerId('other', 42, 1001), r);
+  // HMAC-SHA256(key, "opr-rid:v1:42:1001")
+  const { createHmac } = await import('node:crypto');
+  assert.equal(r, createHmac('sha256', 'key').update('opr-rid:v1:42:1001').digest('hex'));
 });

@@ -19,6 +19,9 @@ export interface Env {
   GITHUB_CLIENT_SECRET: string;
   GITHUB_APP_PRIVATE_KEY: string; // PKCS#8 PEM
   STATE_KEY: string; // HMAC key for sign-in tickets
+  // HMAC key for protected reviewers' ids. Optional: without it there are no
+  // protected reviews. Kept apart from STATE_KEY so rotating that keeps rids.
+  RID_KEY?: string;
 }
 
 const UA = 'quarto-opr-service';
@@ -84,13 +87,13 @@ class Cache<V> {
   }
 }
 
-const originsCache = new Cache<string[]>();
+const policyCache = new Cache<Policy>();
 const reviewsCache = new Cache<string>();
 const tokens = new Cache<string>();
 
 /** Clear every cache (tests). */
 export function resetCaches() {
-  for (const c of [originsCache, reviewsCache, tokens]) c.map.clear();
+  for (const c of [policyCache, reviewsCache, tokens]) c.map.clear();
 }
 
 // ---- allowed origins (.github/peer-review.json) ---------------------------------
@@ -105,28 +108,68 @@ export function validOrigin(s: unknown): string | undefined {
   return undefined;
 }
 
-/** The `origins` of a peer-review.json file, normalised; [] if it is invalid. */
-export function parseOrigins(text: string): string[] {
-  try {
-    const j = JSON.parse(text);
-    if (!Array.isArray(j?.origins)) return [];
-    return j.origins.map(validOrigin).filter((o: string | undefined): o is string => !!o);
-  } catch {
-    return [];
-  }
+/** What a repository allows, from its .github/peer-review.json. */
+export interface Policy {
+  origins: string[];
+  protected: { allow: boolean; minAccountAgeDays: number };
+  blocked: string[]; // reviewer ids, lower case
 }
 
-async function repoOrigins(repo: string): Promise<string[]> {
+const RID_RE = /^[0-9a-f]{64}$/;
+const MIN_AGE_DAYS = 90;
+
+/** A reviewer id as written in `blocked`: the full hex rid, optionally "rid:"-prefixed. */
+function normRid(s: unknown): string | undefined {
+  if (typeof s !== 'string') return undefined;
+  const r = s.trim().toLowerCase().replace(/^rid:/, '');
+  return RID_RE.test(r) ? r : undefined;
+}
+
+/** A peer-review.json file, normalised. Anything invalid is left out; protected reviews are off unless allowed. */
+export function parsePolicy(text: string): Policy {
+  let j: any;
+  try {
+    j = JSON.parse(text);
+  } catch {}
+  if (!j || typeof j !== 'object') j = {};
+  const p = j.protected && typeof j.protected === 'object' ? j.protected : {};
+  const age = p.minAccountAgeDays;
+  return {
+    origins: Array.isArray(j.origins) ? j.origins.map(validOrigin).filter((o: string | undefined): o is string => !!o) : [],
+    protected: {
+      allow: p.allow === true,
+      minAccountAgeDays: typeof age === 'number' && Number.isFinite(age) && age >= 0 ? Math.floor(age) : MIN_AGE_DAYS,
+    },
+    blocked: Array.isArray(j.blocked) ? [...new Set(j.blocked.map(normRid).filter((r: string | undefined): r is string => !!r))] as string[] : [],
+  };
+}
+
+/** The `origins` of a peer-review.json file, normalised; [] if it is invalid. */
+export function parseOrigins(text: string): string[] {
+  return parsePolicy(text).origins;
+}
+
+async function repoPolicy(repo: string): Promise<Policy> {
   const key = repo.toLowerCase();
-  const hit = originsCache.get(key);
+  const hit = policyCache.get(key);
   if (hit) return hit;
-  let list: string[] = [];
+  let policy = parsePolicy('');
   try {
     const r = await fetch(`https://raw.githubusercontent.com/${repo}/HEAD/.github/peer-review.json`, { headers: { 'User-Agent': UA } });
-    if (r.ok) list = parseOrigins(await r.text());
+    if (r.ok) policy = parsePolicy(await r.text());
   } catch {}
-  originsCache.set(key, list);
-  return list;
+  policyCache.set(key, policy);
+  return policy;
+}
+
+const repoOrigins = async (repo: string) => (await repoPolicy(repo)).origins;
+
+/**
+ * A protected reviewer's id: stable for one account in one repository, different
+ * between repositories, and only computable with RID_KEY.
+ */
+export async function reviewerId(key: string, repoId: number, userId: number): Promise<string> {
+  return Array.from(await hmac(key, `opr-rid:v1:${repoId}:${userId}`), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // ---- sign-in ----------------------------------------------------------------------
