@@ -35,8 +35,8 @@ Status: in development. Licence: MIT.
      { "origins": ["https://owner.github.io"] }
      ```
 
-4. **Render and publish** your site. Readers will see a review banner on
-   the paper and can sign in to leave a review.
+4. **Render and publish** your site. Readers will see a [review
+   banner](#the-banner) on the paper and can sign in to leave a review.
 
 The [configurator](docs/configure.html) can check your repository and write
 the `_quarto.yml` snippet for you.
@@ -66,6 +66,47 @@ Reviews go in the **General** discussion category unless you set `category:`.
 To use your own (e.g. "Reviews"), create it under the repository's Discussions
 tab first. It must let anyone start a discussion, so don't use an
 *Announcements*-type category.
+
+## The banner
+
+A banner above the paper says whether the version on screen has been
+reviewed. It has a status line with the state and the reviewers' faces, one
+sentence naming the reviewers, the [assessment scales](#assessment-scales)
+with each reviewer's term, and links to read the reviews, see the review
+history on GitHub, open **Details** and write a review. Details lists each
+reviewer's version, competing interests and recommendation.
+
+| State | When |
+|---|---|
+| Not yet peer reviewed | No reviews, other than hidden ones. |
+| Peer reviewed · v1.1 | At least one review of this version. |
+| Reviews apply to v1.0 | Reviews exist, but none of this version. |
+| Not taking new reviews | `open: false`. Earlier reviews are still shown. |
+
+Versions are compared without a leading `v`, so `v1.0` and `1.0` match. If
+the paper has no `version`, every review counts as a review of it. Reviews of
+another version are shown in grey and named as such in the text.
+
+Until the review index answers, the banner says "Checking reviews…". If it
+can't be reached, it says "Review status unavailable".
+
+### Changing the wording
+
+Every reader-facing string can be changed under `opr: strings:`, by key.
+The keys and default text are in `STRINGS` at the top of
+[`review.js`](_extensions/opr/review.js). For example:
+
+```yaml
+opr:
+  repo: owner/name
+  strings:
+    stateUnreviewed: "Not reviewed yet"
+    writeReview: "Review this paper"
+```
+
+`{name}` placeholders are filled in, and `one||other` gives singular and
+plural forms. The banner's first render uses `bannerTitle`, `stateChecking`,
+`historyLink` and `writeReview`.
 
 ## What a review contains
 
@@ -177,7 +218,8 @@ the discussion's latest 1,000 comments. Without one, the review is still
 hidden, as "no reason given".
 
 A hidden review is not counted or shown with the others. The banner says
-how many were hidden and why, and readers can still open them, except spam,
+how many were hidden and why ("1 review hidden by the authors: code of
+conduct"), and readers can still open them, except spam,
 which only links to GitHub. To **unhide** a review, remove the label.
 Changes can take up to 5 minutes to show.
 
@@ -253,7 +295,7 @@ does the two things a static site can't, both with the Open Peer Review GitHub A
 - **Sign-in.** Completing GitHub sign-in needs the App's secret. The service
   only returns sign-ins to origins listed in `.github/peer-review.json`, and
   the token it hands the page reaches only that one repository.
-- **Review index.** The banner's "Reviewed by …" list, read with the App's
+- **Review index.** The reviews the banner summarises, read with the App's
   installation on the repository so it works for readers who aren't signed in.
 - **Protected reviews.** Posted with the App's installation, so the reviewer
   isn't named.
