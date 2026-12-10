@@ -60,6 +60,14 @@ edited or created; comments, such as a hide comment, don't count as edits.
 It also lists reviews labelled `opr-hidden` under `hidden`, flags reviews
 edited by someone other than their author, and returns the repo's policy.
 
+The paper's authors, meaning anyone with write, maintain or admin access to
+the repository (`GET /repos/{repo}/collaborators/{login}/permission`, which
+needs only the App's metadata permission), may not review it. `POST
+/protected` refuses them with `403 own_paper`, and fails closed if GitHub
+can't say. `GET /reviews` leaves their named reviews out, hidden ones too. If
+the lookup fails it falls back to the discussion's `authorAssociation` (OWNER
+or COLLABORATOR) and keeps the index for a minute only.
+
 If the App's name (from `GET /app`, remembered for a day) can't be looked up,
 the index leaves out reviews that claim to be protected, logs it, and adds
 `"incomplete": true`; it does the same past 2,000 discussions.

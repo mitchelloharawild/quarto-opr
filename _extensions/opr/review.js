@@ -189,6 +189,7 @@
     errProtBlocked: "The authors have blocked protected reviews from your account on this paper.",
     errProtNamed: "You already have a review of this paper under your GitHub account. Each account gets one review: edit that one instead.",
     errProtUnavailable: "The review service does not offer protected reviews.",
+    errOwnPaper: "You can write to {repo}, so you count as one of this paper's authors. Authors can't review their own paper.",
     editedByOther: "Edited by someone other than the reviewer",
     hiddenBanner: "{n} review hidden by the authors: {reason}||{n} reviews hidden by the authors: {reason}",
     hiddenTitle: "Hidden by the authors",
@@ -751,7 +752,9 @@
   // worker index failed, returned 0 reviews (stale cache / unconfigured worker), or
   // omitted full review bodies.
   var QUERY_ALL_DISCUSSIONS = "query($o:String!,$n:String!){repository(owner:$o,name:$n){discussionCategories(first:50){nodes{id name slug}}}}";
-  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}} author{__typename login avatarUrl} editor{login}}}}}";
+  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body authorAssociation labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}} author{__typename login avatarUrl} editor{login}}}}}";
+
+  var OWN_ASSOCIATIONS = ["OWNER", "COLLABORATOR"];
 
   function maybeHydrateBodiesFromGitHub() {
     if (bodiesFetchedFromGh || !signedIn()) return false;
@@ -789,6 +792,9 @@
           // Protected reviews are posted by the App (a bot); the service checks which one.
           var m = parsed.meta;
           var prot = m.protected === true && RID_RE.test(String(m.rid || "")) && n.author.__typename === "Bot";
+          // The authors' own reviews don't count. The service checks write access;
+          // here the discussion's author association is all there is.
+          if (!prot && OWN_ASSOCIATIONS.indexOf(n.authorAssociation) !== -1) return;
           var key = prot ? "rid:" + m.rid : n.author.login.toLowerCase();
           if (seen[key]) return;
           seen[key] = true;
@@ -855,7 +861,7 @@
 
   function addMyReview(disc, values) {
     var a = getAuth();
-    if (!a || !a.login) return;
+    if (!a || !a.login || (ownPaper && !disc.protected)) return;
     var list = reviews ? reviews.reviewers.slice() : [];
     var entry = normalizeSubmittedReview({
       protected: !!disc.protected,
@@ -1700,6 +1706,8 @@
   var submitting = false;
   var searching = false;
   var searchedFor = null;
+  var ownPaper = false;   // the signed-in reader can write to the repository
+  var ownCheckedFor = null;
 
   // ---- Current-Section Sync (show reviews belonging to the current section) ---
   function documentSections() {
@@ -2085,7 +2093,7 @@
         fillForm(readDraft());
       }
       updateAuthNotice();
-      if (signedIn()) findExisting();
+      if (signedIn()) { findExisting(); checkOwnPaper(); }
       applyLockState();
       updateStatus();
       updateWriteBlockMarkers();
@@ -2953,6 +2961,9 @@
     } else if (!signedIn() && !canSignIn()) {
       form.authAlert.textContent = S.noService;
       form.authAlert.hidden = false;
+    } else if (signedIn() && ownPaper) {
+      form.authAlert.textContent = fill(S.errOwnPaper, { repo: repoName() });
+      form.authAlert.hidden = false;
     } else {
       form.authAlert.hidden = true;
     }
@@ -3006,7 +3017,7 @@
         form.submit.hidden = false;
         form.signInBtn.hidden = true;
         setText(form.submit.lastChild, disc ? fill(S.update, { n: disc.number }) : S.submit);
-        form.submit.disabled = searching && !disc;
+        form.submit.disabled = (searching && !disc) || ownPaper;
       } else {
         form.submittedActions.hidden = true;
         form.submit.hidden = true;
@@ -3757,6 +3768,43 @@
       });
   }
 
+  // Anyone who can write to the repository is one of the paper's authors, and
+  // may not review it. The service refuses them too; this tells them up front.
+  var WRITE_PERMISSIONS = ["ADMIN", "MAINTAIN", "WRITE"];
+  var QUERY_PERMISSION = "query($o:String!,$n:String!){repository(owner:$o,name:$n){viewerPermission}}";
+
+  function checkOwnPaper() {
+    var login = myLogin();
+    if (!login || ownCheckedFor === login) return;
+    ownCheckedFor = login;
+    ownPaper = false;
+    var parts = repoName().split("/");
+    gql(QUERY_PERMISSION, { o: parts[0], n: parts[1] })
+      .then(function (res) {
+        if (myLogin() !== login) return;
+        ownPaper = WRITE_PERMISSIONS.indexOf(res.repository && res.repository.viewerPermission) !== -1;
+        // An earlier named review of theirs, added to the list on this page only.
+        if (ownPaper && reviews) {
+          var me = "@" + login.toLowerCase();
+          var rest = reviews.reviewers.filter(function (r) { return reviewerKey(r) !== me; });
+          if (rest.length !== reviews.reviewers.length) {
+            reviews = { count: Math.max(0, reviews.count - (reviews.reviewers.length - rest.length)), reviewers: rest, hidden: reviews.hidden };
+            showReviews();
+            if (isView()) { detachBlocks(); attachViewBlocks(); renderViewPanel(); }
+            updateModeCounts();
+            updateEdgeToggle();
+          }
+        }
+        updateAuthNotice();
+        updateStatus();
+      })
+      .catch(function (e) {
+        ownCheckedFor = null;
+        if (e && e.signin) return lostAuth();
+        if (window.console) console.warn("quarto-opr: could not check repository access", e);
+      });
+  }
+
   function adopt(n, code) {
     var parsed = parseBody(n.body);
     var meta = parsed.meta || {};
@@ -3784,7 +3832,7 @@
   }
 
   // ---- Submit -----------------------------------------------------------------
-  var QUERY_REPO = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id hasDiscussionsEnabled discussionCategories(first:50){nodes{id name slug}}}}";
+  var QUERY_REPO = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id viewerPermission hasDiscussionsEnabled discussionCategories(first:50){nodes{id name slug}}}}";
   var CREATE = "mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url}}}";
   var UPDATE = "mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}";
   var COMMENT = "mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}";
@@ -3799,6 +3847,11 @@
     if (!validate(values)) return;
     var a = getAuth();
     if (!a) return lostAuth();
+    if (ownPaper) {
+      form.error.textContent = fill(S.errOwnPaper, { repo: repoName() }) + " " + S.kept;
+      form.error.hidden = false;
+      return;
+    }
     var d = readDraft();
     var disc = myDiscussion(d);
     var login = a.login;
@@ -3852,6 +3905,7 @@
       .then(function (res) {
         var repo = res.repository;
         if (!repo) throw { kind: "noRepo" };
+        if (WRITE_PERMISSIONS.indexOf(repo.viewerPermission) !== -1) { ownPaper = true; throw { kind: "ownPaper" }; }
         if (!repo.hasDiscussionsEnabled) throw { kind: "disabled" };
         var want = category().toLowerCase();
         var nodes = (repo.discussionCategories && repo.discussionCategories.nodes) || [];
@@ -3933,11 +3987,13 @@
     if (e.network) return S.errNetwork;
     if (e.kind === "noRepo") return fill(S.errNoRepo, v);
     if (e.kind === "disabled") return fill(S.errDisabled, v);
+    if (e.kind === "ownPaper") return fill(S.errOwnPaper, v);
     if (e.kind === "noCategory") { v.available = e.available || S.errNone; return fill(S.errNoCategory, v); }
     if (e.kind === "protected") {
       if (e.error === "not_allowed") return S.errProtNotAllowed;
       if (e.error === "account_too_new") return fill(S.errProtTooNew, { days: e.days || 0 });
       if (e.error === "blocked") return S.errProtBlocked;
+      if (e.error === "own_paper") { ownPaper = true; return fill(S.errOwnPaper, v); }
       if (e.error === "origin_not_declared") return fill(S.signInOrigin, { repo: repoName(), origin: window.location.origin });
       if (e.status === 409) return S.errProtNamed;
       if (e.status === 501) return S.errProtUnavailable;

@@ -444,6 +444,28 @@ const byApp = (author: any, slug: string) =>
 const isProtected = (n: any, meta: Record<string, any> | undefined, slug: string | undefined) =>
   !!slug && meta?.protected === true && typeof meta.rid === 'string' && RID_RE.test(meta.rid) && byApp(n.author, slug);
 
+// The legacy base role GitHub reports for a user on a repository; maintain shows
+// as write (https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+const WRITERS = ['admin', 'maintain', 'write'];
+
+/**
+ * Whether a GitHub user can write to the repository, as its owner, a
+ * collaborator, or through an organisation team or base role: then they are
+ * one of the paper's authors and may not review it. 404 (no such user) is no.
+ */
+async function canPush(tok: string, repo: string, login: string): Promise<boolean> {
+  try {
+    const p = await gh(tok, 'GET', `/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`);
+    return WRITERS.includes(p?.permission) || WRITERS.includes(p?.role_name);
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) return false;
+    throw e;
+  }
+}
+
+/** Without the permission lookup: the discussion author's association with the repository. */
+const AUTHOR_ASSOCIATIONS = ['OWNER', 'COLLABORATOR'];
+
 const gql = (tok: string, query: string, variables: object) =>
   gh(tok, 'POST', '/graphql', { query, variables }).then((j) => {
     if (j.errors?.length) throw new GhError(j.errors.some((e: any) => e.type === 'NOT_FOUND') ? 404 : 502, String(j.errors[0].message));
@@ -594,7 +616,7 @@ const bare = (login: unknown) => String(login ?? '').replace(/\[bot\]$/i, '').to
 
 async function listReviews(env: Env, repo: string, category: string, file: string) {
   const tok = await installToken(env, repo);
-  const found = await categoryDiscussions(tok, repo, category, `labels(first:20){nodes{name}} comments{totalCount}`);
+  const found = await categoryDiscussions(tok, repo, category, `authorAssociation labels(first:20){nodes{name}} comments{totalCount}`);
   // The index is public: never expose a private repository's reviews.
   if (found.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
   if (found.truncated) console.warn(`reviews ${repo}: more than ${MAX_DISCUSSIONS} discussions in "${category}"; the index reads only the latest ${found.nodes.length}`);
@@ -615,6 +637,26 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   }
   const ridKey = env.RID_KEY && Number.isSafeInteger(found.repoId) && found.repoId > 0 ? env.RID_KEY : undefined;
 
+  // The authors may not review their own paper: a named review by anyone who can
+  // write to the repository is left out, neither counted nor listed. When GitHub
+  // can't say, the discussion's author association decides, and the index is
+  // kept for a minute only. (/protected refuses the authors' protected reviews.)
+  const writers = new Map<string, boolean>();
+  let unchecked = false;
+  const byAuthors = async (n: any) => {
+    const login = n.author.login.toLowerCase();
+    if (!writers.has(login)) {
+      try {
+        writers.set(login, await canPush(tok, repo, n.author.login));
+      } catch (e) {
+        unchecked = true;
+        console.error(`reviews ${repo}: write access of ${n.author.login} not checked: ${(e as Error).message}`);
+        return AUTHOR_ASSOCIATIONS.includes(n.authorAssociation);
+      }
+    }
+    return writers.get(login)!;
+  };
+
   // One review per account, the most recently written: named reviews by login,
   // protected ones by rid, and with RID_KEY a named reviewer's rid too, so a
   // named and a protected review from one account count once.
@@ -623,6 +665,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   for (const { n, meta } of candidates) {
     if (unverified && meta.protected === true) continue;
     const prot = isProtected(n, meta, slug);
+    if (!prot && (await byAuthors(n))) continue;
     // The newer copy of a protected review that /protected closed as a duplicate.
     if (prot && closedDuplicate(n)) continue;
     const keys = prot ? [`rid:${meta.rid}`] : [`login:${n.author.login.toLowerCase()}`];
@@ -683,7 +726,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
     policy: { protected: { allow: policy.protected.allow && !!env.RID_KEY, minAccountAgeDays: policy.protected.minAccountAgeDays } },
   };
   // An index missing protected reviews because of a failed lookup is kept for a minute only.
-  return { index, ttl: unverified ? 60_000 : CACHE_TTL };
+  return { index, ttl: unverified || unchecked ? 60_000 : CACHE_TTL };
 }
 
 // ---- protected reviews (GET/POST /protected) ----------------------------------------
@@ -786,6 +829,8 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
     const rid = await reviewerId(env.RID_KEY, repoId, user.id);
     const slug = await appSlug(env);
     if (post && policy.blocked.includes(rid)) return fail(403, 'blocked');
+    // The authors may not review their own paper, protected or not.
+    if (post && (typeof user.login !== 'string' || (await canPush(tok, repo, user.login)))) return fail(403, 'own_paper');
     const text = post ? protectedBody(body, file, rid) : undefined;
 
     /** Every discussion in the category, or a refusal when they could not all be read. */

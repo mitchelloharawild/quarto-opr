@@ -16,13 +16,13 @@ const call = (path: string, init?: RequestInit) => handle(new Request(S + path, 
 
 const realFetch = globalThis.fetch;
 let calls: { url: string; init?: RequestInit }[] = [];
-function mock(routes: Record<string, (init?: RequestInit) => Response | Promise<Response>>) {
+function mock(routes: Record<string, (init?: RequestInit, url?: string) => Response | Promise<Response>>) {
   calls = [];
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = String(input?.url ?? input);
     calls.push({ url, init });
     const f = Object.entries(routes).find(([k]) => url.startsWith(k));
-    return f ? f[1](init) : new Response('not found', { status: 404 });
+    return f ? f[1](init, url) : new Response('not found', { status: 404 });
   }) as typeof fetch;
 }
 beforeEach(() => resetCaches());
@@ -211,8 +211,17 @@ const node = (n: number, login: string, body: string, updatedAt = '2026-01-01T00
   comments: { totalCount: replies },
   author: { login, avatarUrl: `https://a/${login}` },
 });
-function ghMock(nodes: unknown[], opts: { installed?: boolean; cats?: unknown[] } = {}) {
+// GET /repos/o/r/collaborators/{login}/permission: a permission, or an HTTP status
+const permRoute = (perms: Record<string, string | number> = {}) => ({
+  'https://api.github.com/repos/o/r/collaborators/': (_: RequestInit | undefined, url = '') => {
+    const p = perms[decodeURIComponent(url.split('/collaborators/')[1].split('/')[0])];
+    if (typeof p === 'number') return Response.json({ message: 'Server Error' }, { status: p });
+    return p ? Response.json({ permission: p, role_name: p }) : Response.json({ message: 'Not Found' }, { status: 404 });
+  },
+});
+function ghMock(nodes: unknown[], opts: { installed?: boolean; cats?: unknown[]; perms?: Record<string, string | number> } = {}) {
   mock({
+    ...permRoute(opts.perms),
     'https://api.github.com/repos/o/r/installation': () => (opts.installed === false ? new Response('{"message":"Not Found"}', { status: 404 }) : Response.json({ id: 7 })),
     'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
     'https://api.github.com/graphql': () => Response.json({ data: { repository: { discussionCategories: { nodes: opts.cats ?? [{ id: 'C1', name: 'Reviews', slug: 'reviews' }] }, discussions: { nodes } } } }),
@@ -248,6 +257,42 @@ test('reviews: counts, dedupes per author and filters by file', async () => {
   const n = calls.length;
   assert.equal((await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')).status, 200);
   assert.equal(calls.length, n);
+});
+
+test('reviews: the authors\' own reviews are neither counted nor listed', async () => {
+  const hidden = { labels: { nodes: [{ name: 'opr-hidden' }] } };
+  ghMock(
+    [
+      node(5, 'Owner', meta('paper.qmd', 'accept')),
+      { ...node(4, 'maint', meta('paper.qmd', 'accept')), ...hidden },
+      node(3, 'reader', meta('paper.qmd', 'major')),
+      node(2, 'triager', meta('paper.qmd')),
+    ],
+    { perms: { Owner: 'admin', maint: 'write', reader: 'read', triager: 'read' } },
+  );
+  const j: any = await (await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')).json();
+  assert.equal(j.count, 2);
+  assert.deepEqual(j.reviewers.map((x: any) => x.login), ['reader', 'triager']);
+  assert.deepEqual(j.hidden, []);
+  assert.ok(calls.some((c) => c.url === 'https://api.github.com/repos/o/r/collaborators/Owner/permission'));
+  // the index is cached as usual
+  const n = calls.length;
+  await call('/reviews?repo=o/r&file=paper.qmd&category=reviews');
+  assert.equal(calls.length, n);
+});
+
+test('reviews: when write access cannot be checked, the author association decides', async () => {
+  ghMock(
+    [
+      { ...node(3, 'own', meta('paper.qmd')), authorAssociation: 'OWNER' },
+      { ...node(2, 'collab', meta('paper.qmd')), authorAssociation: 'COLLABORATOR' },
+      { ...node(1, 'member', meta('paper.qmd')), authorAssociation: 'MEMBER' },
+    ],
+    { perms: { own: 500, collab: 500, member: 500 } },
+  );
+  const j: any = await (await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')).json();
+  // MEMBER alone is not write access
+  assert.deepEqual(j.reviewers.map((x: any) => x.login), ['member']);
 });
 
 const SOUND = { term: 'convincing', label: 'Convincing', rank: 1, of: 5 };
@@ -392,13 +437,14 @@ const POLICY = { origins: [PAGE], protected: { allow: true, minAccountAgeDays: 1
 
 let mutations: { query: string; input: any }[] = [];
 let store: any[] = [];
-function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | null; repoId?: number; app?: () => Response; onCreate?: () => void; delay?: number } = {}) {
+function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | null; repoId?: number; app?: () => Response; onCreate?: () => void; delay?: number; perms?: Record<string, string | number> } = {}) {
   mutations = [];
   store = [...nodes];
   let next = 99;
   resetCaches();
   mock({
     [ORIGINS]: () => Response.json(opts.policy ?? POLICY),
+    ...permRoute(opts.perms),
     'https://api.github.com/user': () => (opts.me === null ? Response.json({ message: 'Bad credentials' }, { status: 401 }) : Response.json(opts.me ?? ME)),
     'https://api.github.com/repos/o/r/installation': () => Response.json({ id: 7 }),
     'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
@@ -530,6 +576,27 @@ test('protected: refused when not allowed, too new, blocked or already named', a
   protectedMock([disc(3, user('ann', ME.id), meta('other.qmd'))]);
   assert.equal((await post({})).status, 201);
   assert.equal(mutations.length, 1);
+});
+
+test('protected: the authors may not review their own paper', async () => {
+  const err = async (r: Response) => [r.status, ((await r.json()) as any).error];
+  for (const p of ['admin', 'maintain', 'write']) {
+    protectedMock([], { perms: { ann: p } });
+    assert.deepEqual(await err(await post({})), [403, 'own_paper'], p);
+    assert.equal(mutations.length, 0);
+  }
+  // read or triage access, or none, is not authorship
+  for (const p of ['read', 'triage']) {
+    protectedMock([], { perms: { ann: p } });
+    assert.equal((await post({})).status, 201, p);
+  }
+  // fails closed when GitHub can't say
+  protectedMock([], { perms: { ann: 500 } });
+  assert.deepEqual(await err(await post({})), [502, 'github_error']);
+  assert.equal(mutations.length, 0);
+  // looking up one's own review is still allowed
+  protectedMock([], { perms: { ann: 'write' } });
+  assert.equal((await getMine()).status, 404);
 });
 
 test('protected: checks origin, token, inputs and RID_KEY', async () => {
