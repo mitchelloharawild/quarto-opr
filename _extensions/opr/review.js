@@ -82,6 +82,10 @@
     rec_minor: "Minor revision",
     rec_major: "Major revision",
     rec_reject: "Reject",
+    scalesTitle: "Assessment",
+    scalesHint: "Optional. Choose a term for each question you can judge.",
+    scaleNotAssessed: "Not assessed",
+    scaleOf: "{rank} of {of}",
     coiCheck: "I have competing interests to declare",
     coiLabel: "Competing interests",
     coiHint: "Describe any financial, professional or personal relationship relevant to this paper.",
@@ -170,6 +174,7 @@
   var RECS = ["accept", "minor", "major", "reject"];
   // The Discussion body is a fixed format for tooling, so it is not translated.
   var REC_BODY = { accept: "Accept", minor: "Minor revision", major: "Major revision", reject: "Reject" };
+  var SCALE_ID_RE = /^[a-z][a-z0-9-]*$/;
   var REVIEW_MARKER = "<!-- quarto-opr:review -->";
   var COMMENTS_MARKER = "<!-- quarto-opr:comments -->";
   var MIN_LENGTH = 100;
@@ -244,6 +249,94 @@
   // A neutral silhouette for protected reviewers: no remote image.
   var ICON_PERSON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="9" r="4.2"/><path d="M3.8 22c.6-4.6 4-7.4 8.2-7.4s7.6 2.8 8.2 7.4z"/></svg>';
   var RID_RE = /^[0-9a-f]{64}$/;
+
+  // ---- Assessment Scales ------------------------------------------------------
+  // From the page config: [{id, label, question, terms: [{key, label, means}]}],
+  // terms best first. A draft holds the choices as {id: key}; a review's
+  // metadata holds them as {id: {term, label, rank, of}}, rank 0 being best.
+  function scales() {
+    return (config && Array.isArray(config.scales) ? config.scales : []).filter(function (sc) {
+      return sc && typeof sc.id === "string" && Array.isArray(sc.terms) && sc.terms.length > 0;
+    });
+  }
+  function scaleById(sid) {
+    return scales().filter(function (sc) { return sc.id === sid; })[0] || null;
+  }
+
+  // Choices for this page's scales only, each a key of one of its terms.
+  function cleanChoices(c) {
+    var out = {};
+    if (!c || typeof c !== "object") return out;
+    scales().forEach(function (sc) {
+      var key = c[sc.id];
+      if (typeof key === "string" && sc.terms.some(function (t) { return t.key === key; })) out[sc.id] = key;
+    });
+    return out;
+  }
+
+  function sameChoices(a, b) {
+    a = cleanChoices(a);
+    b = cleanChoices(b);
+    return scales().every(function (sc) { return (a[sc.id] || "") === (b[sc.id] || ""); });
+  }
+
+  // Choices as review metadata: only the scales that were assessed, or null.
+  function assessmentOf(choices) {
+    var c = cleanChoices(choices);
+    var out = {};
+    var any = false;
+    scales().forEach(function (sc) {
+      sc.terms.forEach(function (t, i) {
+        if (t.key !== c[sc.id]) return;
+        out[sc.id] = { term: t.key, label: t.label, rank: i, of: sc.terms.length };
+        any = true;
+      });
+    });
+    return any ? out : null;
+  }
+
+  // A review's metadata as choices, for reopening it: matched by term key.
+  function choicesOf(assessment) {
+    var a = cleanAssessment(assessment);
+    var out = {};
+    for (var sid in a) out[sid] = a[sid].term;
+    return cleanChoices(out);
+  }
+
+  // A review's assessment as read: malformed entries are dropped.
+  function cleanAssessment(a) {
+    var out = {};
+    if (!a || typeof a !== "object" || Array.isArray(a)) return out;
+    Object.keys(a).forEach(function (sid) {
+      var x = a[sid];
+      if (!SCALE_ID_RE.test(sid) || !x || typeof x !== "object") return;
+      var of = x.of, rank = x.rank;
+      if (typeof x.term !== "string" || !x.term || typeof x.label !== "string" || !x.label) return;
+      if (!Number.isInteger(of) || of < 3 || of > 6 || !Number.isInteger(rank) || rank < 0 || rank >= of) return;
+      out[sid] = { term: x.term, label: x.label, rank: rank, of: of };
+    });
+    return out;
+  }
+
+  // [{id, name, label, rank, of}] in the page's scale order, then any others.
+  function assessedList(a) {
+    var ids = Object.keys(a || {});
+    var order = scales().map(function (sc) { return sc.id; });
+    ids.sort(function (x, y) {
+      var ix = order.indexOf(x), iy = order.indexOf(y);
+      return (ix === -1 ? order.length : ix) - (iy === -1 ? order.length : iy);
+    });
+    return ids.map(function (sid) {
+      var sc = scaleById(sid);
+      var name = sc ? sc.label : sid.charAt(0).toUpperCase() + sid.slice(1).replace(/-/g, " ");
+      return { id: sid, name: name, label: a[sid].label, rank: a[sid].rank, of: a[sid].of };
+    });
+  }
+
+  // "Convincing (2 of 5)"
+  function assessedTerm(x, strings) {
+    return x.label + " (" + fill((strings || S).scaleOf, { rank: x.rank + 1, of: x.of }) + ")";
+  }
 
   function icon(svg) {
     var s = document.createElement("span");
@@ -527,6 +620,7 @@
       ? parsed.comments
       : (hasBody ? parseLegacyViewComments(parsed.text) : []);
     var prot = !!r.protected && !!r.code;
+    var assessment = cleanAssessment(r.assessment && typeof r.assessment === "object" ? r.assessment : meta.assessment);
     return {
       protected: prot,
       code: prot ? String(r.code) : "",
@@ -536,6 +630,7 @@
       url: r.url || "",
       number: Number(r.number) || null,
       recommendation: rec,
+      assessment: assessment,
       coi: coi,
       coiText: coiText,
       version: version ? String(version) : "",
@@ -681,6 +776,7 @@
             url: n.url,
             number: n.number,
             recommendation: parsed.meta.recommendation || null,
+            assessment: parsed.meta.assessment || null,
             coi: !!parsed.meta.coi,
             coiText: parsed.meta.coiText || "",
             version: parsed.meta.version || null,
@@ -732,6 +828,7 @@
       url: disc.url,
       number: disc.number,
       recommendation: values ? values.rec : "",
+      assessment: values ? assessmentOf(values.assess) : null,
       coi: values ? !!values.coi : false,
       coiText: values ? values.coiText : "",
       version: paper().version || "",
@@ -1042,13 +1139,14 @@
   function draftKey() { return "draft:" + repoName() + ":" + (paper().file || window.location.pathname); }
   function readDraft() {
     var d = load(draftKey(), null);
-    if (!d || typeof d !== "object") return { protected: false, rec: "", coi: false, coiText: "", text: "", comments: [] };
+    if (!d || typeof d !== "object") return { protected: false, rec: "", assess: {}, coi: false, coiText: "", text: "", comments: [] };
     d.comments = normalizeComments(d.comments);
+    d.assess = cleanChoices(d.assess);
     return d;
   }
 
   function valuesEmpty(d) {
-    return !d.rec && !d.coi && !String(d.coiText || "").trim()
+    return !d.rec && !Object.keys(cleanChoices(d.assess)).length && !d.coi && !String(d.coiText || "").trim()
       && !String(d.text || "").trim() && nonEmptyComments(d).length === 0;
   }
 
@@ -1063,7 +1161,7 @@
 
   function sameValues(a, b) {
     if (!a || !b) return false;
-    return (a.rec || "") === (b.rec || "") && !!a.coi === !!b.coi
+    return (a.rec || "") === (b.rec || "") && sameChoices(a.assess, b.assess) && !!a.coi === !!b.coi
       && (a.coi ? String(a.coiText || "").trim() === String(b.coiText || "").trim() : true)
       && String(a.text || "").trim() === String(b.text || "").trim()
       && sameComments(a, b);
@@ -1083,6 +1181,7 @@
     var d = {
       protected: !!values.protected,
       rec: values.rec || "",
+      assess: cleanChoices(values.assess),
       coi: !!values.coi,
       coiText: values.coiText || "",
       text: values.text || "",
@@ -1881,6 +1980,17 @@
 
     var children = [head];
 
+    var assessed = assessedList(r.assessment);
+    if (assessed.length) {
+      children.push(el("p", { class: "rv-review-scales" }, assessed.map(function (x, i) {
+        return el("span", { class: "rv-review-scale", title: assessedTerm(x) }, [
+          i ? el("span", { class: "rv-review-scale-sep", "aria-hidden": "true" }, [" · "]) : null,
+          el("span", { class: "rv-review-scale-k" }, [x.name + ": "]),
+          el("strong", {}, [x.label]),
+        ]);
+      })));
+    }
+
     if (r.editedByOther) {
       children.push(el("p", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]));
     }
@@ -2165,6 +2275,7 @@
     document.body.classList.toggle("rv-write-locked", isWrite() && locked);
     if (!submitting) {
       form.rec.disabled = locked;
+      form.scales.forEach(function (g) { g.radios.forEach(function (rd) { rd.disabled = locked; }); });
       form.coi.disabled = locked;
       form.coiText.disabled = locked;
       if (form.conduct) form.conduct.disabled = locked;
@@ -2307,6 +2418,15 @@
       f.rec, f.recErr,
     ]);
 
+    // Assessment scales: one radio group each, "Not assessed" last.
+    f.scales = scales().map(buildScaleField);
+    var scalesField = f.scales.length
+      ? el("div", { class: "rv-field rv-scales" }, [
+          el("p", { class: "rv-field-label" }, [S.scalesTitle]),
+          el("p", { class: "rv-field-hint" }, [S.scalesHint]),
+        ].concat(f.scales.map(function (g) { return g.node; })))
+      : null;
+
     var coiId = id("coi"), coiTextId = id("coi-text"), coiHintId = id("hint");
     f.coi = el("input", { type: "checkbox", id: coiId, "aria-controls": coiTextId });
     f.coiText = el("textarea", { id: coiTextId, class: "form-control", rows: "2", "aria-describedby": coiHintId });
@@ -2357,7 +2477,7 @@
     f.summaryPanel = el("div", {
       id: summaryPaneId, role: "tabpanel", class: "rv-view",
       "aria-labelledby": f.tabSummary.id, hidden: "",
-    }, [recField, coiField, f.protectField, summaryField]);
+    }, [recField, scalesField, coiField, f.protectField, summaryField]);
 
     // View 3: Full compiled preview
     f.previewMeta = el("div", { class: "rv-preview-meta" });
@@ -2461,6 +2581,43 @@
     });
     f.text.addEventListener("blur", flushDraft);
     return f;
+  }
+
+  function buildScaleField(sc) {
+    var name = id("scale");
+    var qId = id("hint"), meansId = id("hint");
+    var means = el("p", { id: meansId, class: "rv-scale-means", "aria-live": "polite" });
+    var opts = sc.terms.map(function (t) { return { value: t.key, label: t.label, means: t.means || "" }; })
+      .concat([{ value: "", label: S.scaleNotAssessed, means: "" }]);
+    var radios = [];
+    var choices = opts.map(function (o) {
+      var rd = el("input", { type: "radio", name: name, value: o.value, class: "rv-scale-input" });
+      radios.push(rd);
+      return el("label", { class: "rv-scale-option" + (o.value ? "" : " rv-scale-none"), title: o.means || null }, [
+        rd, el("span", { class: "rv-scale-term" }, [o.label]),
+      ]);
+    });
+    var node = el("fieldset", { class: "rv-scale", "data-scale": sc.id, "aria-describedby": (sc.question ? qId + " " : "") + meansId }, [
+      el("legend", { class: "rv-scale-label" }, [sc.label]),
+      sc.question ? el("p", { id: qId, class: "rv-scale-question" }, [sc.question]) : null,
+      el("div", { class: "rv-scale-options" }, choices),
+      means,
+    ]);
+    var g = { id: sc.id, node: node, radios: radios, means: means, opts: opts };
+    node.addEventListener("change", function () { showScaleMeans(g); });
+    return g;
+  }
+
+  function scaleValue(g) {
+    var on = g.radios.filter(function (rd) { return rd.checked; })[0];
+    return on ? on.value : "";
+  }
+
+  function showScaleMeans(g) {
+    var v = scaleValue(g);
+    var o = g.opts.filter(function (x) { return x.value === v; })[0];
+    setText(g.means, v && o ? o.means : "");
+    g.means.hidden = !(v && o && o.means);
   }
 
   function updateAuthNotice() {
@@ -2779,6 +2936,11 @@
     return {
       protected: form.protect.checked,
       rec: form.rec.value,
+      assess: (function () {
+        var out = {};
+        form.scales.forEach(function (g) { var v = scaleValue(g); if (v) out[g.id] = v; });
+        return out;
+      })(),
       coi: form.coi.checked,
       coiText: form.coiText.value,
       text: form.text.value,
@@ -2795,6 +2957,12 @@
   function fillForm(d) {
     form.protect.checked = isProtected(d, myDiscussion(d));
     setValue(form.rec, RECS.indexOf(d.rec) === -1 ? "" : d.rec);
+    var choices = cleanChoices(d.assess);
+    form.scales.forEach(function (g) {
+      var want = choices[g.id] || "";
+      g.radios.forEach(function (rd) { rd.checked = rd.value === want; });
+      showScaleMeans(g);
+    });
     form.coi.checked = !!d.coi;
     setValue(form.coiText, d.coiText || "");
     setValue(form.text, d.text || "");
@@ -2971,6 +3139,12 @@
     form.previewMeta.textContent = "";
     var recLabel = v.rec ? S["rec_" + v.rec] : S.previewNoRec;
     var coiSummary = v.coi ? (v.coiText.trim() || S.coiLabel) : S.previewNoCoi;
+    assessedList(assessmentOf(v.assess)).forEach(function (x) {
+      form.previewMeta.appendChild(el("div", { class: "rv-preview-meta-row" }, [
+        el("span", { class: "rv-preview-meta-k" }, [x.name]),
+        el("span", { class: "rv-preview-meta-v" }, [assessedTerm(x)]),
+      ]));
+    });
     form.previewMeta.appendChild(el("div", { class: "rv-preview-meta-row" }, [
       el("span", { class: "rv-preview-meta-k" }, [S.recommendation]),
       el("span", { class: "rv-preview-meta-v" + (v.rec ? "" : " rv-muted") }, [recLabel]),
@@ -3028,7 +3202,7 @@
     var revert = signedIn() && disc && d.posted;
     if (!window.confirm(revert ? fill(S.discardChangesConfirm, { n: disc.number }) : S.discardConfirm)) return;
     clearTimeout(saveTimer);
-    var values = revert ? d.posted : { rec: "", coi: false, coiText: "", text: "", comments: [] };
+    var values = revert ? d.posted : { rec: "", assess: {}, coi: false, coiText: "", text: "", comments: [] };
     writeDraft(values, revert ? { discussion: disc, posted: d.posted } : { discussion: null, posted: null });
     [form.rec, form.coiText, form.text].forEach(clearFieldError);
     form.error.hidden = true;
@@ -3270,6 +3444,7 @@
     var posted = {
       protected: prot,
       rec: RECS.indexOf(meta.recommendation) === -1 ? "" : meta.recommendation,
+      assess: choicesOf(meta.assessment),
       coi: !!meta.coi,
       coiText: meta.coiText || "",
       text: parsed.text,
@@ -3478,6 +3653,8 @@
       version: p.version ? String(p.version) : null, commit: p.commit || null,
       recommendation: d.rec, coi: !!d.coi, coiText: coiText,
     };
+    var assessment = assessmentOf(d.assess);
+    if (assessment) meta.assessment = assessment;
     var json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
     var version = [];
     if (p.version) version.push(String(p.version));
@@ -3492,6 +3669,9 @@
       "| **Paper** | [" + title + "](" + href + ") |",
     ];
     if (version.length) lines.push("| **Version** | " + cell(version.join(" · ")) + " |");
+    assessedList(assessment).forEach(function (x) {
+      lines.push("| **" + cell(x.name) + "** | " + cell(assessedTerm(x, STRINGS)) + " |");
+    });
     lines.push(
       "| **Recommendation** | " + REC_BODY[d.rec] + " |",
       "| **Competing interests** | " + (d.coi ? cell(coiText) : "None declared") + " |",
