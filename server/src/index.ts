@@ -424,7 +424,11 @@ const gql = (tok: string, query: string, variables: object) =>
     return j.data;
   });
 
-const DISCUSSION = 'id number url createdAt updatedAt body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
+const DISCUSSION = 'id number url createdAt updatedAt closed stateReason body author{__typename login avatarUrl ... on User{databaseId}} editor{login}';
+
+/** How many discussions of a category are read at most. Past this the lookup is incomplete. */
+export const MAX_DISCUSSIONS = 2000;
+const PAGE = 100;
 
 interface Discussions {
   repoNodeId: string;
@@ -432,9 +436,13 @@ interface Discussions {
   isPrivate: boolean;
   categoryId: string;
   nodes: any[]; // most recently updated first
+  truncated: boolean; // the category has more than MAX_DISCUSSIONS
 }
 
-/** The latest 100 discussions in a category, read with the App's installation token. */
+/**
+ * Every discussion in a category, up to MAX_DISCUSSIONS, read 100 at a time
+ * with the App's installation token. `truncated` says some were left unread.
+ */
 async function categoryDiscussions(tok: string, repo: string, category: string, extra = ''): Promise<Discussions> {
   const [owner, name] = repo.split('/');
   const cats = await gql(tok, 'query($o:String!,$n:String!){repository(owner:$o,name:$n){id databaseId isPrivate discussionCategories(first:50){nodes{id name slug}}}}', { o: owner, n: name });
@@ -443,15 +451,45 @@ async function categoryDiscussions(tok: string, repo: string, category: string, 
   const want = category.toLowerCase();
   const cat = r.discussionCategories?.nodes?.find((c: any) => c.name.toLowerCase() === want || c.slug.toLowerCase() === want);
   if (!cat) throw new GhError(404, `discussion category "${category}" not found in ${repo}`);
-  const d = await gql(
-    tok,
-    `query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${DISCUSSION} ${extra}}}}}`,
-    { o: owner, n: name, c: cat.id },
-  );
-  const nodes = [...(d.repository?.discussions?.nodes ?? [])].filter(Boolean);
+  const nodes: any[] = [];
+  let after: string | null = null;
+  let truncated = false;
+  for (;;) {
+    const d = await gql(
+      tok,
+      `query($o:String!,$n:String!,$c:ID!,$a:String){repository(owner:$o,name:$n){discussions(first:${PAGE},after:$a,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{${DISCUSSION} ${extra}}}}}`,
+      { o: owner, n: name, c: cat.id, a: after },
+    );
+    const page = d.repository?.discussions;
+    nodes.push(...(page?.nodes ?? []).filter(Boolean));
+    const next = page?.pageInfo?.hasNextPage && typeof page.pageInfo.endCursor === 'string' ? page.pageInfo.endCursor : null;
+    if (!next) break;
+    if (nodes.length >= MAX_DISCUSSIONS) {
+      truncated = true;
+      break;
+    }
+    after = next;
+  }
   // Most recent first, whatever order GitHub returned (sort is stable).
   nodes.sort((a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? '') || 0);
-  return { repoNodeId: r.id, repoId: Number(r.databaseId), isPrivate: !!r.isPrivate, categoryId: cat.id, nodes };
+  return { repoNodeId: r.id, repoId: Number(r.databaseId), isPrivate: !!r.isPrivate, categoryId: cat.id, nodes, truncated };
+}
+
+/** A discussion closed as a duplicate, as /protected does to the newer of two protected reviews. */
+const closedDuplicate = (n: any) => n?.closed === true && n.stateReason === 'DUPLICATE';
+
+/** Runs `fn` after every earlier call with the same key has finished (one process only). */
+const locks = new Map<string, Promise<unknown>>();
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === tail) locks.delete(key);
+  }
 }
 
 // ---- public review index (GET /reviews) ---------------------------------------------
@@ -487,6 +525,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   const found = await categoryDiscussions(tok, repo, category, `labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}}`);
   // The index is public: never expose a private repository's reviews.
   if (found.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
+  if (found.truncated) console.warn(`reviews ${repo}: more than ${MAX_DISCUSSIONS} discussions in "${category}"; the index reads only the latest ${found.nodes.length}`);
   const candidates = found.nodes
     .map((n) => ({ n, meta: readMeta(n.body)! }))
     .filter((x) => x.meta?.file === file && typeof x.n.author?.login === 'string' && x.n.author.login);
@@ -501,6 +540,8 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
   const kept: { n: any; meta: Record<string, any>; prot: boolean }[] = [];
   for (const { n, meta } of candidates) {
     const prot = isProtected(n, meta, slug);
+    // The newer copy of a protected review that /protected closed as a duplicate.
+    if (prot && closedDuplicate(n)) continue;
     const keys = prot ? [`rid:${meta.rid}`] : [`login:${n.author.login.toLowerCase()}`];
     if (!prot && ridKey && Number.isSafeInteger(n.author.databaseId)) keys.push(`rid:${await reviewerId(ridKey, found.repoId, n.author.databaseId)}`);
     const dup = keys.some((k) => seen.has(k));
@@ -552,6 +593,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
     count: reviewers.length,
     reviewers,
     hidden,
+    ...(found.truncated ? { incomplete: true } : {}),
     policy: { protected: { allow: policy.protected.allow && !!env.RID_KEY, minAccountAgeDays: policy.protected.minAccountAgeDays } },
   };
 }
@@ -648,49 +690,80 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
 
   try {
     const tok = await installToken(env, repo);
-    const found = await categoryDiscussions(tok, repo, category);
-    if (!Number.isSafeInteger(found.repoId) || found.repoId <= 0) throw new GhError(502, `${repo}: no repository id`);
-    const rid = await reviewerId(env.RID_KEY, found.repoId, user.id);
+    // The repository id is needed for the rid, and so for the lock key, before the scan.
+    const info = await gql(tok, 'query($o:String!,$n:String!){repository(owner:$o,name:$n){databaseId}}', { o: repo.split('/')[0], n: repo.split('/')[1] });
+    const repoId = Number(info?.repository?.databaseId);
+    if (!info?.repository) throw new GhError(404, `${repo} not found`);
+    if (!Number.isSafeInteger(repoId) || repoId <= 0) throw new GhError(502, `${repo}: no repository id`);
+    const rid = await reviewerId(env.RID_KEY, repoId, user.id);
     const slug = await appSlug(env);
-    const reviews = found.nodes.map((n) => ({ n, meta: readMeta(n.body) })).filter((x) => x.meta?.file === file);
-    const mine = reviews.filter((x) => isProtected(x.n, x.meta, slug) && x.meta!.rid === rid).map((x) => x.n);
+    if (post && policy.blocked.includes(rid)) return fail(403, 'blocked');
+    const text = post ? protectedBody(body, file, rid) : undefined;
+
+    /** Every discussion in the category, or a refusal when they could not all be read. */
+    const scan = async () => {
+      const found = await categoryDiscussions(tok, repo, category);
+      if (found.repoId !== repoId) throw new GhError(502, `${repo}: repository id changed`);
+      const reviews = found.nodes.map((n) => ({ n, meta: readMeta(n.body) })).filter((x) => x.meta?.file === file);
+      const mine = reviews.filter((x) => isProtected(x.n, x.meta, slug) && x.meta!.rid === rid && !closedDuplicate(x.n)).map((x) => x.n);
+      return { found, reviews, mine };
+    };
+    // Fail closed: past MAX_DISCUSSIONS an older review could go unseen and be duplicated.
+    const tooMany = () => {
+      console.error(`protected ${repo}: more than ${MAX_DISCUSSIONS} discussions in "${category}"; refused`);
+      return fail(503, 'too_many_discussions', { max: MAX_DISCUSSIONS });
+    };
 
     if (!post) {
+      const { found, mine } = await scan();
+      if (found.truncated) return tooMany();
       const n = mine[0];
       return n ? json(200, { id: n.id, number: n.number, url: n.url, body: n.body, updated: n.updatedAt, code: rid.slice(0, 6) }, h) : fail(404, 'not_found');
     }
-
-    if (policy.blocked.includes(rid)) return fail(403, 'blocked');
-    // One review per account per paper: a named one already counts.
-    if (reviews.some((x) => !isProtected(x.n, x.meta, slug) && x.n.author?.databaseId === user.id)) return fail(409, 'named_review_exists');
-    const text = protectedBody(body, file, rid);
     if (!text) return fail(400, 'invalid_body');
 
-    const target = (number && mine.find((n) => n.number === number)) || mine[0];
-    let disc: any;
-    if (target) {
-      const u = await gql(tok, 'mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}', {
-        input: { discussionId: target.id, title: title.trim(), body: text },
-      });
-      disc = u.updateDiscussion?.discussion ?? target;
-      // The change note the client posts for a named review; neutralised so it cannot pass for a marker.
-      const said = (typeof note === 'string' && note.trim()) || '**Review updated**.';
-      try {
-        await gql(tok, 'mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}', {
-          input: { discussionId: target.id, body: said.replace(/<!--/g, '&lt;!--') },
+    // Find-then-create under a lock, so two submissions from one account at once
+    // in this process cannot both create.
+    return await withLock(`${repo.toLowerCase()}\n${rid}\n${file}`, async () => {
+      const { found, reviews, mine } = await scan();
+      if (found.truncated) return tooMany();
+      // One review per account per paper: a named one already counts.
+      if (reviews.some((x) => !isProtected(x.n, x.meta, slug) && x.n.author?.databaseId === user.id)) return fail(409, 'named_review_exists');
+
+      const update = (id: string) =>
+        gql(tok, 'mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}', {
+          input: { discussionId: id, title: title.trim(), body: text },
         });
-      } catch (e) {
-        console.error(`protected ${repo}#${target.number}: change note not posted: ${(e as Error).message}`);
+      const target = (number && mine.find((n) => n.number === number)) || mine[0];
+      let disc: any;
+      let merged = false;
+      if (target) {
+        const u = await update(target.id);
+        disc = u.updateDiscussion?.discussion ?? target;
+        // The change note the client posts for a named review; neutralised so it cannot pass for a marker.
+        const said = (typeof note === 'string' && note.trim()) || '**Review updated**.';
+        try {
+          await gql(tok, 'mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}', {
+            input: { discussionId: target.id, body: said.replace(/<!--/g, '&lt;!--') },
+          });
+        } catch (e) {
+          console.error(`protected ${repo}#${target.number}: change note not posted: ${(e as Error).message}`);
+        }
+      } else {
+        const c = await gql(tok, 'mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url createdAt}}}', {
+          input: { repositoryId: found.repoNodeId, categoryId: found.categoryId, title: title.trim(), body: text },
+        });
+        disc = c.createDiscussion?.discussion;
+        if (!disc) throw new GhError(502, 'createDiscussion returned nothing');
+        const kept = await settleDuplicates(tok, repo, disc, scan, update);
+        if (kept.id !== disc.id) {
+          disc = kept;
+          merged = true;
+        }
       }
-    } else {
-      const c = await gql(tok, 'mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url}}}', {
-        input: { repositoryId: found.repoNodeId, categoryId: found.categoryId, title: title.trim(), body: text },
-      });
-      disc = c.createDiscussion?.discussion;
-      if (!disc) throw new GhError(502, 'createDiscussion returned nothing');
-    }
-    reviewsCache.delete(reviewsKey(repo, category, file));
-    return json(target ? 200 : 201, { id: disc.id, number: disc.number, url: disc.url, body: text, code: rid.slice(0, 6) }, h);
+      reviewsCache.delete(reviewsKey(repo, category, file));
+      return json(target || merged ? 200 : 201, { id: disc.id, number: disc.number, url: disc.url, body: text, code: rid.slice(0, 6) }, h);
+    });
   } catch (e) {
     if (e instanceof GhError && e.status === 404) {
       tokens.delete(repo.toLowerCase());
@@ -698,6 +771,48 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
     }
     console.error(`protected ${repo}: ${(e as Error).message}`);
     return fail(502, 'github_error');
+  }
+}
+
+/**
+ * After creating a protected review, look again: if the account now has more
+ * than one for the file (another instance of the service created one at the
+ * same moment), keep the earliest created, give it this content, and close the
+ * others as duplicates, which the index then ignores. Returns the one kept.
+ * A failure here is logged, not raised: the review was created either way.
+ */
+async function settleDuplicates(
+  tok: string,
+  repo: string,
+  created: any,
+  scan: () => Promise<{ found: Discussions; mine: any[] }>,
+  update: (id: string) => Promise<unknown>,
+): Promise<any> {
+  try {
+    const { found, mine } = await scan();
+    if (found.truncated) {
+      console.warn(`protected ${repo}#${created.number}: too many discussions to re-check for duplicates`);
+      return created;
+    }
+    const all = mine.some((n) => n.id === created.id) ? [...mine] : [...mine, created];
+    if (all.length < 2) return created;
+    const time = (n: any) => Date.parse(n.createdAt ?? '') || Infinity;
+    all.sort((a, b) => time(a) - time(b) || (a.number ?? Infinity) - (b.number ?? Infinity));
+    const [keep, ...rest] = all;
+    if (keep.id !== created.id) await update(keep.id);
+    for (const n of rest) {
+      try {
+        // https://docs.github.com/en/graphql/reference/discussions (closeDiscussion, DiscussionCloseReason.DUPLICATE)
+        await gql(tok, 'mutation($input:CloseDiscussionInput!){closeDiscussion(input:$input){discussion{id}}}', { input: { discussionId: n.id, reason: 'DUPLICATE' } });
+        console.warn(`protected ${repo}#${n.number}: closed as a duplicate of #${keep.number}`);
+      } catch (e) {
+        console.error(`protected ${repo}#${n.number}: duplicate not closed: ${(e as Error).message}`);
+      }
+    }
+    return keep;
+  } catch (e) {
+    console.error(`protected ${repo}#${created.number}: duplicate re-check failed: ${(e as Error).message}`);
+    return created;
   }
 }
 

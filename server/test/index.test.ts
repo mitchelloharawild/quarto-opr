@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, hiddenReason, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
+import { MAX_DISCUSSIONS, handle, hiddenReason, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
 
 const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
@@ -16,7 +16,7 @@ const call = (path: string, init?: RequestInit) => handle(new Request(S + path, 
 
 const realFetch = globalThis.fetch;
 let calls: { url: string; init?: RequestInit }[] = [];
-function mock(routes: Record<string, (init?: RequestInit) => Response>) {
+function mock(routes: Record<string, (init?: RequestInit) => Response | Promise<Response>>) {
   calls = [];
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = String(input?.url ?? input);
@@ -347,27 +347,44 @@ const disc = (n: number, author: object, body: string, updatedAt = '2026-01-01T0
 const POLICY = { origins: [PAGE], protected: { allow: true, minAccountAgeDays: 180 } };
 
 let mutations: { query: string; input: any }[] = [];
-function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | null; repoId?: number } = {}) {
+let store: any[] = [];
+function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | null; repoId?: number; app?: () => Response; onCreate?: () => void; delay?: number } = {}) {
   mutations = [];
+  store = [...nodes];
+  let next = 99;
   resetCaches();
   mock({
     [ORIGINS]: () => Response.json(opts.policy ?? POLICY),
     'https://api.github.com/user': () => (opts.me === null ? Response.json({ message: 'Bad credentials' }, { status: 401 }) : Response.json(opts.me ?? ME)),
     'https://api.github.com/repos/o/r/installation': () => Response.json({ id: 7 }),
     'https://api.github.com/app/installations/7/access_tokens': () => Response.json({ token: 'it', expires_at: new Date(Date.now() + 3600_000).toISOString() }),
-    'https://api.github.com/app': () => Response.json({ slug: 'opr-app' }),
-    'https://api.github.com/graphql': (init) => {
+    'https://api.github.com/app': () => (opts.app ? opts.app() : Response.json({ slug: 'opr-app' })),
+    'https://api.github.com/graphql': async (init) => {
       const { query, variables } = JSON.parse(String(init!.body));
       if (query.startsWith('mutation')) {
         mutations.push({ query, input: variables.input });
-        if (query.includes('createDiscussion')) return Response.json({ data: { createDiscussion: { discussion: { id: 'D99', number: 99, url: 'https://github.com/o/r/discussions/99' } } } });
-        if (query.includes('updateDiscussion')) {
-          const n = Number(variables.input.discussionId.slice(1));
-          return Response.json({ data: { updateDiscussion: { discussion: { id: variables.input.discussionId, number: n, url: `https://github.com/o/r/discussions/${n}` } } } });
+        if (query.includes('createDiscussion')) {
+          opts.onCreate?.();
+          const n = next++;
+          const at = new Date().toISOString();
+          store.push(disc(n, BOT, variables.input.body, at));
+          return Response.json({ data: { createDiscussion: { discussion: { id: `D${n}`, number: n, url: `https://github.com/o/r/discussions/${n}`, createdAt: at } } } });
+        }
+        const n = Number(variables.input.discussionId.slice(1));
+        if (query.includes('updateDiscussion')) return Response.json({ data: { updateDiscussion: { discussion: { id: variables.input.discussionId, number: n, url: `https://github.com/o/r/discussions/${n}` } } } });
+        if (query.includes('closeDiscussion')) {
+          const d = store.find((x) => x.id === variables.input.discussionId);
+          if (d) Object.assign(d, { closed: true, stateReason: variables.input.reason });
+          return Response.json({ data: { closeDiscussion: { discussion: { id: variables.input.discussionId } } } });
         }
         return Response.json({ data: { addDiscussionComment: { comment: { id: 'C1' } } } });
       }
-      return Response.json({ data: { repository: { id: 'R1', databaseId: opts.repoId ?? 42, isPrivate: false, discussionCategories: { nodes: [{ id: 'C1', name: 'Reviews', slug: 'reviews' }] }, discussions: { nodes } } } });
+      // discussions a page at a time; the cursor is the next index
+      const start = variables.a ? Number(variables.a) : 0;
+      const page = { nodes: store.slice(start, start + 100), pageInfo: { hasNextPage: start + 100 < store.length, endCursor: String(start + 100) } };
+      // a read can take a while to come back, so concurrent requests interleave as they would against GitHub
+      if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
+      return Response.json({ data: { repository: { id: 'R1', databaseId: opts.repoId ?? 42, isPrivate: false, discussionCategories: { nodes: [{ id: 'C1', name: 'Reviews', slug: 'reviews' }] }, discussions: page } } });
     },
   });
 }
@@ -430,9 +447,9 @@ test('protected: updates the caller\'s review and posts the change note', async 
 test('protected: a protected marker by anyone but the App is not the caller\'s review', async () => {
   const rid = await ridOf();
   protectedMock([disc(5, user('mallory', 2002), pbody({ protected: true, rid }))]);
+  assert.equal((await getMine()).status, 404);
   assert.equal((await post({})).status, 201);
   assert.ok(mutations[0].query.includes('createDiscussion'));
-  assert.equal((await getMine()).status, 404);
 });
 
 test('protected: refused when not allowed, too new, blocked or already named', async () => {
@@ -593,4 +610,86 @@ test('hiddenReason: the latest valid marker by the authors', () => {
   assert.deepEqual(hiddenReason([{ body: '  <!--quarto-opr-hidden {"reason":"off-topic"}-->  Not about this paper.  ', authorAssociation: 'MEMBER', createdAt: '' }]), { reason: 'off-topic', note: 'Not about this paper.' });
   assert.deepEqual(hiddenReason([{ body: 'Text first <!-- quarto-opr-hidden {"reason":"spam"} -->', authorAssociation: 'OWNER' }]), { reason: 'none', note: '' });
   assert.deepEqual(hiddenReason([{ body: '<!-- quarto-opr-hidden {bad json} -->', authorAssociation: 'OWNER' }, null]), { reason: 'none', note: '' });
+});
+
+// ---- one review per account: every discussion, locks and duplicates ----
+
+const filler = (count: number, from = 1000) => Array.from({ length: count }, (_, i) => disc(from + i, user(`u${i}`, 5000 + i), meta('other.qmd'), '2027-01-01T00:00:00Z'));
+
+test('protected: finds the caller\'s review past the first page of discussions', async () => {
+  const rid = await ridOf();
+  protectedMock([...filler(250), disc(7, BOT, pbody({ protected: true, rid }), '2025-01-01T00:00:00Z')]);
+  assert.equal(((await (await getMine()).json()) as any).number, 7);
+  const r = await post({});
+  assert.equal(r.status, 200);
+  assert.equal(mutations[0].input.discussionId, 'D7');
+  // and an old named review past the first page still counts
+  protectedMock([...filler(250), disc(7, user('ann', ME.id), pbody(), '2025-01-01T00:00:00Z')]);
+  assert.equal(((await (await post({})).json()) as any).error, 'named_review_exists');
+  assert.equal(mutations.length, 0);
+});
+
+test('protected: refuses with 503 rather than risk a duplicate when a category has too many discussions', async () => {
+  protectedMock(filler(MAX_DISCUSSIONS + 50));
+  const r = await post({});
+  assert.equal(r.status, 503);
+  assert.deepEqual(await r.json(), { error: 'too_many_discussions', max: MAX_DISCUSSIONS });
+  assert.equal(mutations.length, 0);
+  assert.equal((await getMine()).status, 503);
+});
+
+test('reviews: past the cap the index carries on, marked incomplete', async () => {
+  protectedMock([...filler(MAX_DISCUSSIONS + 50, 3000).map((d, i) => (i === 0 ? { ...d, body: pbody() } : d))]);
+  const warn = console.warn;
+  const logged: string[] = [];
+  console.warn = (m: string) => logged.push(m);
+  try {
+    const j = await index();
+    assert.equal(j.count, 1);
+    assert.equal(j.incomplete, true);
+    assert.ok(logged.some((m) => m.includes('more than')));
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('protected: two submissions at once from one account create one review', async () => {
+  protectedMock([], { delay: 30 });
+  const [a, b] = await Promise.all([post({}), post({})]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 201]);
+  const creates = mutations.filter((m) => m.query.includes('createDiscussion'));
+  assert.equal(creates.length, 1);
+  assert.ok(mutations.some((m) => m.query.includes('updateDiscussion') && m.input.discussionId === 'D99'));
+});
+
+test('protected: a duplicate made elsewhere at the same time is merged into the earliest and closed', async () => {
+  const rid = await ridOf();
+  // another instance creates the account's review while this one is creating
+  protectedMock([], { onCreate: () => store.push(disc(98, BOT, pbody({ protected: true, rid }), '2026-01-01T00:00:00Z')) });
+  const r = await post({ body: pbody({ recommendation: 'accept' }) });
+  assert.equal(r.status, 200);
+  assert.equal(((await r.json()) as any).number, 98);
+  const [create, update, close] = mutations;
+  assert.ok(create.query.includes('createDiscussion'));
+  assert.ok(update.query.includes('updateDiscussion'));
+  assert.equal(update.input.discussionId, 'D98');
+  assert.equal(update.input.body, create.input.body);
+  assert.ok(close.query.includes('closeDiscussion'));
+  assert.deepEqual(close.input, { discussionId: 'D99', reason: 'DUPLICATE' });
+  // the closed copy is ignored by the index and by GET
+  const j = await index();
+  assert.deepEqual(j.reviewers.map((x: any) => x.number), [98]);
+  assert.equal(((await (await getMine()).json()) as any).number, 98);
+});
+
+test('reviews: only protected reviews closed as duplicates are left out', async () => {
+  const rid = await ridOf();
+  protectedMock([
+    disc(9, BOT, pbody({ protected: true, rid }), '2026-01-09T00:00:00Z', { closed: true, stateReason: 'DUPLICATE' }),
+    disc(8, BOT, pbody({ protected: true, rid }), '2026-01-08T00:00:00Z'),
+    disc(7, user('bob', 2), pbody(), '2026-01-07T00:00:00Z', { closed: true, stateReason: 'DUPLICATE' }),
+    disc(6, BOT, pbody({ protected: true, rid: await ridOf(2002) }), '2026-01-06T00:00:00Z', { closed: true, stateReason: 'RESOLVED' }),
+  ]);
+  const j = await index();
+  assert.deepEqual(j.reviewers.map((x: any) => x.number), [8, 7, 6]);
 });

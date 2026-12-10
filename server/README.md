@@ -35,13 +35,23 @@ between repositories.
 
 - 403 `not_allowed`, `account_too_new` or `blocked`, from the repo's policy;
 - 409 `named_review_exists` if the account already has a named review of the file;
-- 501 `protected_unavailable` if `RID_KEY` is not set.
+- 501 `protected_unavailable` if `RID_KEY` is not set;
+- 503 `too_many_discussions` if the category holds more than 2,000
+  discussions, since it could not check them all for an existing review
+  (`GET /protected` too).
 
 Otherwise it updates the account's protected review of the file (and posts
 the `note`, a short "Review updated" comment), or creates one. It writes
 `"protected": true` and the `rid` into the metadata, and drops any `rid`,
 `protected` or `login` the client sent. The body is limited to 65,536
 characters.
+
+Both routes read every discussion in the category, 100 at a time. Requests
+from one account for one file are handled one at a time, and after creating a
+review the service looks again: if another instance created one at the same
+moment, it keeps the earliest, gives it the new content, and closes the other
+as a duplicate (GraphQL `closeDiscussion`, reason `DUPLICATE`). The index
+ignores protected reviews closed as duplicates.
 
 `GET /reviews` counts one review per account: protected reviews by rid, named
 ones by login and, with `RID_KEY`, by rid too, so a named and a protected
