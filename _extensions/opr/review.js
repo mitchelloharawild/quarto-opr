@@ -3898,6 +3898,7 @@
         var cleanedValues = {
           protected: prot,
           rec: values.rec,
+          assess: values.assess,
           coi: values.coi,
           coiText: values.coiText,
           text: values.text,
