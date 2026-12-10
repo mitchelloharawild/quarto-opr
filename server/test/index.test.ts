@@ -379,6 +379,13 @@ function protectedMock(nodes: unknown[], opts: { policy?: object; me?: object | 
         }
         return Response.json({ data: { addDiscussionComment: { comment: { id: 'C1' } } } });
       }
+      // a discussion's comments, latest first, 100 at a time; the cursor is the index to read back from
+      if (query.includes('node(id:')) {
+        const all = store.find((x) => x.id === variables.id)?.comments?.nodes ?? [];
+        const end = variables.b ? Number(variables.b) : all.length;
+        const start = Math.max(0, end - 100);
+        return Response.json({ data: { node: { comments: { nodes: all.slice(start, end), pageInfo: { hasPreviousPage: start > 0, startCursor: String(start) } } } } });
+      }
       // discussions a page at a time; the cursor is the next index
       const start = variables.a ? Number(variables.a) : 0;
       const page = { nodes: store.slice(start, start + 100), pageInfo: { hasNextPage: start + 100 < store.length, endCursor: String(start + 100) } };
@@ -769,4 +776,21 @@ test('reviews: the App\'s name is looked up once and remembered', async () => {
   await pcall('/reviews?repo=o/r&file=other.qmd&category=Reviews');
   assert.equal(await getMine().then((r) => r.status), 200);
   assert.equal(calls.filter((c) => c.url === 'https://api.github.com/app').length, 1);
+});
+
+// ---- hide reasons further back ----
+
+test('reviews: a hide reason is found behind many later comments, without reading other reviews\' comments', async () => {
+  const chatter = Array.from({ length: 250 }, (_, i) => hide(null, `reply ${i}`, 'NONE', `2026-03-01T00:${String(i % 60).padStart(2, '0')}:00Z`));
+  protectedMock([
+    disc(9, user('ann', 1), pbody(), '2026-01-09T00:00:00Z', hiddenWith(hide('conduct', 'Personal attacks.', 'OWNER', '2026-02-01T00:00:00Z'), ...chatter)),
+    disc(8, user('bob', 2), pbody(), '2026-01-08T00:00:00Z', hiddenWith(...chatter)),
+    disc(7, user('cy', 3), pbody(), '2026-01-07T00:00:00Z', { comments: { totalCount: 4, nodes: chatter.slice(0, 4) } }),
+  ]);
+  const j = await index();
+  assert.deepEqual(j.hidden.map((h: any) => [h.number, h.reason, h.note]), [[9, 'conduct', 'Personal attacks.'], [8, 'none', '']]);
+  assert.equal(j.reviewers[0].replies, 4);
+  const reads = calls.filter((c) => String(c.init?.body).includes('node(id:')).map((c) => JSON.parse(String(c.init!.body)).variables.id);
+  // 9: three pages back to the reason; 8: all three pages; 7: none
+  assert.deepEqual(reads, ['D9', 'D9', 'D9', 'D8', 'D8', 'D8']);
 });

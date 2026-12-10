@@ -97,7 +97,9 @@ To **hide** a review, on the review's GitHub discussion:
 The reason is one of `conduct` (abuse, harassment, discrimination), `spam`
 or `off-topic`. Disagreeing with a review is not a reason. Only comments by
 the repository's owner, members and collaborators count; the latest one
-wins. Without one, the review is still hidden, as "no reason given".
+wins. Post it as a new comment, not a reply to another comment, and among
+the discussion's latest 1,000 comments. Without one, the review is still
+hidden, as "no reason given".
 
 A hidden review is not counted or shown with the others. The banner says
 how many were hidden and why, and readers can still open them, except spam,

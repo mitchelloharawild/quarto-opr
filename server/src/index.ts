@@ -525,11 +525,39 @@ export function hiddenReason(comments: any[]): { reason: string; note: string } 
   return { reason: 'none', note: '' };
 }
 
+const HIDE_PAGES = 10; // pages of 100 comments searched for a hidden review's reason
+
+/**
+ * The reason for hiding a review, searching its comments from the latest back,
+ * 100 at a time, up to 1,000. Only hidden reviews are searched, so the index
+ * itself fetches no comment bodies. Only top-level comments count, not replies.
+ */
+async function hideReasonOf(tok: string, repo: string, n: any): Promise<{ reason: string; note: string }> {
+  let before: string | null = null;
+  try {
+    for (let i = 0; i < HIDE_PAGES; i++) {
+      const d = await gql(
+        tok,
+        'query($id:ID!,$b:String){node(id:$id){... on Discussion{comments(last:100,before:$b){pageInfo{hasPreviousPage startCursor} nodes{body authorAssociation createdAt}}}}}',
+        { id: n.id, b: before },
+      );
+      const c = d?.node?.comments;
+      const found = hiddenReason(c?.nodes ?? []);
+      if (found.reason !== 'none') return found;
+      if (!c?.pageInfo?.hasPreviousPage || typeof c.pageInfo.startCursor !== 'string') break;
+      before = c.pageInfo.startCursor;
+    }
+  } catch (e) {
+    console.error(`reviews ${repo}#${n.number}: hide reason not read: ${(e as Error).message}`);
+  }
+  return { reason: 'none', note: '' };
+}
+
 const bare = (login: unknown) => String(login ?? '').replace(/\[bot\]$/i, '').toLowerCase();
 
 async function listReviews(env: Env, repo: string, category: string, file: string) {
   const tok = await installToken(env, repo);
-  const found = await categoryDiscussions(tok, repo, category, `labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}}`);
+  const found = await categoryDiscussions(tok, repo, category, `labels(first:20){nodes{name}} comments{totalCount}`);
   // The index is public: never expose a private repository's reviews.
   if (found.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
   if (found.truncated) console.warn(`reviews ${repo}: more than ${MAX_DISCUSSIONS} discussions in "${category}"; the index reads only the latest ${found.nodes.length}`);
@@ -576,7 +604,7 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
       : { login: n.author.login, avatar: n.author.avatarUrl };
     const body = typeof n.body === 'string' ? n.body : '';
     if ((n.labels?.nodes ?? []).some((l: any) => String(l?.name).toLowerCase() === HIDDEN_LABEL)) {
-      const { reason, note } = hiddenReason(n.comments?.nodes ?? []);
+      const { reason, note } = await hideReasonOf(tok, repo, n);
       hidden.push({
         number: n.number,
         url: n.url,
