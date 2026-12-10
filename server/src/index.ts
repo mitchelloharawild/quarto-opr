@@ -456,22 +456,83 @@ async function categoryDiscussions(tok: string, repo: string, category: string, 
 
 // ---- public review index (GET /reviews) ---------------------------------------------
 
+const HIDDEN_LABEL = 'opr-hidden';
+const HIDDEN_RE = /^\s*<!--\s*quarto-opr-hidden\s+(\{.*?\})\s*-->/;
+const REASONS = ['conduct', 'spam', 'off-topic'];
+const MODERATORS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+
+/**
+ * Why the authors hid a review: the latest comment by an owner, member or
+ * collaborator that starts with the quarto-opr-hidden marker. The rest of that
+ * comment is the note. Without one, the reason is "none".
+ */
+export function hiddenReason(comments: any[]): { reason: string; note: string } {
+  const latest = comments.filter(Boolean).sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0));
+  for (const c of latest) {
+    if (!MODERATORS.includes(c.authorAssociation) || typeof c.body !== 'string') continue;
+    const m = HIDDEN_RE.exec(c.body);
+    let reason: unknown;
+    try {
+      reason = m && JSON.parse(m[1])?.reason;
+    } catch {}
+    if (typeof reason === 'string' && REASONS.includes(reason)) return { reason, note: c.body.slice(m![0].length).trim().slice(0, 2000) };
+  }
+  return { reason: 'none', note: '' };
+}
+
+const bare = (login: unknown) => String(login ?? '').replace(/\[bot\]$/i, '').toLowerCase();
+
 async function listReviews(env: Env, repo: string, category: string, file: string) {
   const tok = await installToken(env, repo);
-  const found = await categoryDiscussions(tok, repo, category, 'comments{totalCount}');
+  const found = await categoryDiscussions(tok, repo, category, `labels(first:20){nodes{name}} comments(last:50){totalCount nodes{body authorAssociation createdAt}}`);
   // The index is public: never expose a private repository's reviews.
   if (found.isPrivate) throw new GhError(404, `${repo} is not a public repository`);
+  const candidates = found.nodes
+    .map((n) => ({ n, meta: readMeta(n.body)! }))
+    .filter((x) => x.meta?.file === file && typeof x.n.author?.login === 'string' && x.n.author.login);
+  // Only ask GitHub who the App is when something claims to be protected.
+  const slug = candidates.some((x) => x.meta.protected === true) ? await appSlug(env) : undefined;
+  const ridKey = env.RID_KEY && Number.isSafeInteger(found.repoId) && found.repoId > 0 ? env.RID_KEY : undefined;
+
+  // One review per account, the most recently updated: named reviews by login,
+  // protected ones by rid, and with RID_KEY a named reviewer's rid too, so a
+  // named and a protected review from one account count once.
   const seen = new Set<string>();
+  const kept: { n: any; meta: Record<string, any>; prot: boolean }[] = [];
+  for (const { n, meta } of candidates) {
+    const prot = isProtected(n, meta, slug);
+    const keys = prot ? [`rid:${meta.rid}`] : [`login:${n.author.login.toLowerCase()}`];
+    if (!prot && ridKey && Number.isSafeInteger(n.author.databaseId)) keys.push(`rid:${await reviewerId(ridKey, found.repoId, n.author.databaseId)}`);
+    const dup = keys.some((k) => seen.has(k));
+    for (const k of keys) seen.add(k);
+    if (!dup) kept.push({ n, meta, prot });
+  }
+
+  // Hiding comes after, so hiding a review never brings back an older one.
   const reviewers: object[] = [];
-  for (const n of found.nodes) {
-    const meta = readMeta(n.body);
-    if (!meta || meta.file !== file || !n.author?.login) continue;
-    const key = n.author.login.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+  const hidden: object[] = [];
+  for (const { n, meta, prot } of kept) {
+    const who = prot
+      ? { protected: true, code: meta.rid.slice(0, 6), rid: meta.rid, login: null, avatar: null }
+      : { login: n.author.login, avatar: n.author.avatarUrl };
+    const body = typeof n.body === 'string' ? n.body : '';
+    if ((n.labels?.nodes ?? []).some((l: any) => String(l?.name).toLowerCase() === HIDDEN_LABEL)) {
+      const { reason, note } = hiddenReason(n.comments?.nodes ?? []);
+      hidden.push({
+        number: n.number,
+        url: n.url,
+        reason,
+        note,
+        protected: prot,
+        ...(prot ? { code: meta.rid.slice(0, 6), rid: meta.rid } : { login: n.author.login }),
+        updated: n.updatedAt,
+        ...(reason === 'spam' ? {} : { body }),
+      });
+      continue;
+    }
+    const editor = n.editor?.login;
     reviewers.push({
-      login: n.author.login,
-      avatar: n.author.avatarUrl,
+      ...who,
       url: n.url,
       number: n.number,
       recommendation: meta.recommendation ?? null,
@@ -482,10 +543,17 @@ async function listReviews(env: Env, repo: string, category: string, file: strin
       created: n.createdAt ?? null,
       updated: n.updatedAt,
       replies: Number(n.comments?.totalCount) || 0,
-      body: typeof n.body === 'string' ? n.body : '',
+      body,
+      ...(editor && bare(editor) !== bare(n.author.login) ? { editedByOther: true } : {}),
     });
   }
-  return { count: reviewers.length, reviewers };
+  const policy = await repoPolicy(repo);
+  return {
+    count: reviewers.length,
+    reviewers,
+    hidden,
+    policy: { protected: { allow: policy.protected.allow && !!env.RID_KEY, minAccountAgeDays: policy.protected.minAccountAgeDays } },
+  };
 }
 
 // ---- protected reviews (GET/POST /protected) ----------------------------------------

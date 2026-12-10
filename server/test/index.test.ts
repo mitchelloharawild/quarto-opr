@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handle, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
+import { handle, hiddenReason, parseOrigins, parsePolicy, resetCaches, reviewerId, validOrigin } from '../src/index.ts';
 
 const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', kp.privateKey)).toString('base64');
@@ -503,4 +503,94 @@ test('protected: preflight only for a listed origin', async () => {
   assert.equal(evil.headers.get('access-control-allow-origin'), null);
   const norepo = await pcall('/protected', { method: 'OPTIONS', headers: { Origin: PAGE } });
   assert.equal(norepo.headers.get('access-control-allow-origin'), null);
+});
+
+// ---- review index: protected, hidden, edited ----
+
+const index = async (e: object = penv) => (await pcall('/reviews?repo=o/r&file=paper.qmd&category=Reviews', undefined, e)).json() as Promise<any>;
+const hide = (reason: string | null, note = 'Explained.', assoc = 'OWNER', createdAt = '2026-02-01T00:00:00Z') => ({
+  body: reason === null ? note : `<!-- quarto-opr-hidden ${JSON.stringify({ reason })} -->\n${note}`, authorAssociation: assoc, createdAt,
+});
+const hiddenWith = (...comments: object[]) => ({ labels: { nodes: [{ name: 'opr-hidden' }] }, comments: { totalCount: comments.length, nodes: comments } });
+
+test('reviews: protected reviewers are shown by code, deduplicated by rid', async () => {
+  const rid = await ridOf(), other = await ridOf(2002);
+  protectedMock([
+    disc(9, BOT, pbody({ protected: true, rid }), '2026-01-09T00:00:00Z'),
+    disc(8, BOT, pbody({ protected: true, rid }), '2026-01-08T00:00:00Z'),
+    disc(7, BOT, pbody({ protected: true, rid: other }), '2026-01-07T00:00:00Z'),
+    disc(6, user('mallory', 3003), pbody({ protected: true, rid: 'c'.repeat(64) }), '2026-01-06T00:00:00Z'),
+    disc(5, BOT, pbody({ protected: true, rid: 'not-a-rid' }), '2026-01-05T00:00:00Z'),
+  ]);
+  const j = await index();
+  assert.equal(j.count, 4);
+  const [a, b, c, d] = j.reviewers;
+  assert.deepEqual([a.number, a.protected, a.code, a.rid, a.login, a.avatar], [9, true, rid.slice(0, 6), rid, null, null]);
+  assert.ok(a.body.includes('Review body text.'));
+  assert.equal(b.number, 7);
+  // a protected marker on someone else's discussion is a named review
+  assert.deepEqual([c.number, c.login, c.protected], [6, 'mallory', undefined]);
+  // and so is one with a bad rid, even from the App
+  assert.deepEqual([d.number, d.login], [5, 'opr-app']);
+  assert.deepEqual(j.hidden, []);
+  assert.deepEqual(j.policy, { protected: { allow: true, minAccountAgeDays: 180 } });
+});
+
+test('reviews: a named and a protected review from one account count once, the latest', async () => {
+  const rid = await ridOf();
+  const nodes = [
+    disc(9, user('ann', ME.id), pbody(), '2026-01-09T00:00:00Z'),
+    disc(8, BOT, pbody({ protected: true, rid }), '2026-01-08T00:00:00Z'),
+    disc(7, user('ann', ME.id), pbody(), '2026-01-07T00:00:00Z'),
+  ];
+  protectedMock(nodes);
+  let j = await index();
+  assert.deepEqual(j.reviewers.map((r: any) => r.number), [9]);
+  protectedMock([nodes[1], nodes[0]].map((n, i) => ({ ...n, updatedAt: `2026-01-0${9 - i}T00:00:00Z` })));
+  j = await index();
+  assert.deepEqual(j.reviewers.map((r: any) => [r.number, !!r.protected]), [[8, true]]);
+  // without RID_KEY the index cannot tell, and protected reviews are not offered
+  protectedMock(nodes);
+  j = await index(env);
+  assert.deepEqual(j.reviewers.map((r: any) => r.number), [9, 8]);
+  assert.equal(j.policy.protected.allow, false);
+});
+
+test('reviews: edits by someone other than the reviewer are flagged', async () => {
+  protectedMock([
+    disc(3, user('ann', 1), pbody(), '2026-01-03T00:00:00Z', { editor: { login: 'owner' } }),
+    disc(2, user('bob', 2), pbody(), '2026-01-02T00:00:00Z', { editor: { login: 'bob' } }),
+    disc(1, BOT, pbody({ protected: true, rid: await ridOf() }), '2026-01-01T00:00:00Z', { editor: { login: 'opr-app[bot]' } }),
+  ]);
+  const j = await index();
+  assert.deepEqual(j.reviewers.map((r: any) => !!r.editedByOther), [true, false, false]);
+});
+
+test('reviews: hidden reviews are listed apart, with the authors\' reason', async () => {
+  const rid = await ridOf();
+  protectedMock([
+    disc(9, user('ann', 1), pbody(), '2026-01-09T00:00:00Z', hiddenWith(hide('off-topic', 'Old.', 'MEMBER', '2026-01-01T00:00:00Z'), hide('conduct', 'Personal attacks.', 'COLLABORATOR'))),
+    disc(8, user('bob', 2), pbody(), '2026-01-08T00:00:00Z', hiddenWith(hide('spam', 'Ads.'))),
+    disc(7, BOT, pbody({ protected: true, rid }), '2026-01-07T00:00:00Z', hiddenWith(hide('conduct', 'Not by the authors.', 'NONE'), hide('nonsense'), hide(null, 'Just a reply'))),
+    disc(6, user('cy', 3), pbody(), '2026-01-06T00:00:00Z', { labels: { nodes: [{ name: 'minor' }] } }),
+    // ann's older review stays out: hiding does not bring it back
+    disc(5, user('ann', 1), pbody(), '2026-01-05T00:00:00Z'),
+  ]);
+  const j = await index();
+  assert.equal(j.count, 1);
+  assert.deepEqual(j.reviewers.map((r: any) => r.login), ['cy']);
+  assert.equal(j.hidden.length, 3);
+  const [a, b, c] = j.hidden;
+  assert.deepEqual([a.number, a.reason, a.note, a.protected, a.login], [9, 'conduct', 'Personal attacks.', false, 'ann']);
+  assert.ok(a.body.includes('Review body text.'));
+  assert.deepEqual([b.number, b.reason, b.note, 'body' in b], [8, 'spam', 'Ads.', false]);
+  assert.deepEqual([c.number, c.reason, c.note, c.protected, c.code, c.login], [7, 'none', '', true, rid.slice(0, 6), undefined]);
+});
+
+test('hiddenReason: the latest valid marker by the authors', () => {
+  assert.deepEqual(hiddenReason([]), { reason: 'none', note: '' });
+  assert.deepEqual(hiddenReason([hide('spam', 'x', 'OWNER', '2026-01-02T00:00:00Z'), hide('conduct', 'y', 'OWNER', '2026-01-01T00:00:00Z')]), { reason: 'spam', note: 'x' });
+  assert.deepEqual(hiddenReason([{ body: '  <!--quarto-opr-hidden {"reason":"off-topic"}-->  Not about this paper.  ', authorAssociation: 'MEMBER', createdAt: '' }]), { reason: 'off-topic', note: 'Not about this paper.' });
+  assert.deepEqual(hiddenReason([{ body: 'Text first <!-- quarto-opr-hidden {"reason":"spam"} -->', authorAssociation: 'OWNER' }]), { reason: 'none', note: '' });
+  assert.deepEqual(hiddenReason([{ body: '<!-- quarto-opr-hidden {bad json} -->', authorAssociation: 'OWNER' }, null]), { reason: 'none', note: '' });
 });
