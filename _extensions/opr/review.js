@@ -136,6 +136,23 @@
     errNone: "none",
     errGone: "Your earlier review #{n} was not found on GitHub. Submit again to post a new one.",
     errFailed: "Your review could not be posted: {message}",
+    protectedName: "Protected reviewer · {code}",
+    protectedAvatar: "Protected reviewer",
+    protectedCheck: "Protect my identity",
+    protectedHow: "Your review is posted by the review app, not under your GitHub account.",
+    protectedVerified: "Your GitHub account is checked, but not shown.",
+    protectedAge: "Your account must be at least {days} days old.",
+    protectedOnePerPaper: "You still get one review of this paper, protected or not.",
+    protectedOperator: "Whoever runs the review service could find out who you are.",
+    protectedEditHere: "You can only edit it from this page, not on GitHub.",
+    protectedFixed: "Your review is already posted, so this can't be changed.",
+    submitNoteProtected: "Posted publicly in {repo} by the review app, without your name. Draft saved in this browser.",
+    errProtNotAllowed: "This paper does not accept protected reviews. Untick “Protect my identity” to post under your GitHub account.",
+    errProtTooNew: "Your GitHub account is too new for a protected review: it must be at least {days} days old.",
+    errProtBlocked: "The authors have blocked protected reviews from your account on this paper.",
+    errProtNamed: "You already have a review of this paper under your GitHub account. Each account gets one review: edit that one instead.",
+    errProtUnavailable: "The review service does not offer protected reviews.",
+    editedByOther: "Edited by someone other than the reviewer",
   };
 
   var RECS = ["accept", "minor", "major", "reject"];
@@ -211,6 +228,10 @@
   var ICON_EXTERNAL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   var ICON_SUBMITTED = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path class="rv-submitted-seal" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path class="rv-submitted-check" d="m8.8 12.2 2.2 2.2 4.4-4.6"/></svg>';
   var ICON_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+
+  // A neutral silhouette for protected reviewers: no remote image.
+  var ICON_PERSON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="9" r="4.2"/><path d="M3.8 22c.6-4.6 4-7.4 8.2-7.4s7.6 2.8 8.2 7.4z"/></svg>';
+  var RID_RE = /^[0-9a-f]{64}$/;
 
   function icon(svg) {
     var s = document.createElement("span");
@@ -419,11 +440,23 @@
     return el("img", { class: cls, src: "https://github.com/" + encodeURIComponent(login) + ".png?size=" + size * 2, alt: "", width: String(size), height: String(size) });
   }
 
+  // A reviewer's picture, name and identity: protected reviewers have no login.
+  function reviewerAvatar(cls, size, r) {
+    if (!r.protected) return avatar(cls, size, r.login, r.avatar);
+    var s = el("span", { class: (cls ? cls + " " : "") + "rv-avatar-protected", role: "img", "aria-label": S.protectedAvatar });
+    s.style.width = s.style.height = size + "px";
+    s.innerHTML = ICON_PERSON;
+    return s;
+  }
+  function reviewerName(r) { return r.protected ? fill(S.protectedName, { code: r.code }) : "@" + r.login; }
+  function reviewerKey(r) { return r.protected ? "code:" + r.code : "@" + String(r.login).toLowerCase(); }
+
   // ---- Submitted Reviews Index & Multi-User Normalization ---------------------
   var reviews = null;
   var reviewsLoading = false;
   var bodiesFetchedFromGh = false;
   var reviewsFromGitHub = false;
+  var reviewPolicy = null; // from the index: {protected: {allow, minAccountAgeDays}}
 
   // Extracts `[¶ Label](...#rv-id)` blockquotes from legacy single-editor reviews for View mode.
   function parseLegacyViewComments(raw) {
@@ -480,9 +513,13 @@
     var comments = parsed.comments && parsed.comments.length
       ? parsed.comments
       : (hasBody ? parseLegacyViewComments(parsed.text) : []);
+    var prot = !!r.protected && !!r.code;
     return {
-      login: String(r.login || ""),
-      avatar: r.avatar || "",
+      protected: prot,
+      code: prot ? String(r.code) : "",
+      login: prot ? "" : String(r.login || ""),
+      avatar: prot ? "" : r.avatar || "",
+      editedByOther: !!r.editedByOther,
       url: r.url || "",
       number: Number(r.number) || null,
       recommendation: rec,
@@ -500,7 +537,7 @@
 
   function setReviewsData(list, count) {
     var normalized = (Array.isArray(list) ? list : [])
-      .filter(function (r) { return r && r.login; })
+      .filter(function (r) { return r && (r.login || (r.protected && r.code)); })
       .map(normalizeSubmittedReview);
     reviews = {
       count: typeof count === "number" ? Math.max(count, normalized.length) : normalized.length,
@@ -533,6 +570,8 @@
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (j) {
         reviewsLoading = false;
+        reviewPolicy = j.policy || null;
+        updateProtectOption();
         if (!reviewsFromGitHub) {
           setReviewsData(j.reviewers || [], Number(j.count) || 0);
         }
@@ -549,7 +588,7 @@
   // worker index failed, returned 0 reviews (stale cache / unconfigured worker), or
   // omitted full review bodies.
   var QUERY_ALL_DISCUSSIONS = "query($o:String!,$n:String!){repository(owner:$o,name:$n){discussionCategories(first:50){nodes{id name slug}}}}";
-  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body comments{totalCount} author{login avatarUrl}}}}}";
+  var QUERY_CAT_DISCUSSIONS = "query($o:String!,$n:String!,$c:ID!){repository(owner:$o,name:$n){discussions(first:100,categoryId:$c,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number url createdAt updatedAt body comments{totalCount} author{__typename login avatarUrl} editor{login}}}}}";
 
   function maybeHydrateBodiesFromGitHub() {
     if (bodiesFetchedFromGh || !signedIn()) return false;
@@ -582,12 +621,19 @@
           if (!n || !n.author || !n.author.login) return;
           var parsed = parseBody(n.body);
           if (!isThisPaper(parsed.meta)) return;
-          var key = n.author.login.toLowerCase();
+          // Protected reviews are posted by the App (a bot); the service checks which one.
+          var m = parsed.meta;
+          var prot = m.protected === true && RID_RE.test(String(m.rid || "")) && n.author.__typename === "Bot";
+          var key = prot ? "rid:" + m.rid : n.author.login.toLowerCase();
           if (seen[key]) return;
           seen[key] = true;
+          var bare = function (x) { return String(x || "").replace(/\[bot\]$/i, "").toLowerCase(); };
           hydrated.push({
+            protected: prot,
+            code: prot ? m.rid.slice(0, 6) : "",
             login: n.author.login,
             avatar: n.author.avatarUrl,
+            editedByOther: !!(n.editor && n.editor.login && bare(n.editor.login) !== bare(n.author.login)),
             url: n.url,
             number: n.number,
             recommendation: parsed.meta.recommendation || null,
@@ -619,6 +665,8 @@
     if (!a || !a.login) return;
     var list = reviews ? reviews.reviewers.slice() : [];
     var entry = normalizeSubmittedReview({
+      protected: !!disc.protected,
+      code: disc.code || "",
       login: a.login,
       avatar: "https://github.com/" + encodeURIComponent(a.login) + ".png?size=64",
       url: disc.url,
@@ -632,12 +680,13 @@
       body: values ? discussionBody(values) : "",
     });
     var idx = -1;
+    var key = reviewerKey(entry);
     for (var i = 0; i < list.length; i++) {
-      if (list[i].login.toLowerCase() === a.login.toLowerCase()) { idx = i; break; }
+      if (reviewerKey(list[i]) === key) { idx = i; break; }
     }
     if (idx !== -1) list[idx] = entry;
     else list.unshift(entry);
-    reviews = { count: list.length, reviewers: list };
+    reviews = { count: list.length, reviewers: list, hidden: reviews ? reviews.hidden : [] };
     showReviews();
     if (isView()) {
       detachBlocks();
@@ -656,13 +705,13 @@
     var names = [];
     shown.forEach(function (r, i) {
       if (i > 0) names.push(i === shown.length - 1 && !others ? " " + S.and + " " : ", ");
-      names.push(r.url ? el("a", { href: r.url }, ["@" + r.login]) : "@" + r.login);
+      names.push(r.url ? el("a", { href: r.url }, [reviewerName(r)]) : reviewerName(r));
     });
     if (others) names.push(" " + S.and + " " + fill(S.andOthers, { n: others }));
     var parts = String(S.reviewedBy).split("{names}");
     var text = [parts[0]].concat(names, parts.length > 1 ? [parts[1]] : []);
     var faces = list.slice(0, 5).map(function (r) {
-      return avatar("", 30, r.login, r.avatar);
+      return reviewerAvatar("", 30, r);
     });
     if (reviews.count > faces.length) faces.push(el("span", { class: "rv-banner-more" }, ["+" + (reviews.count - faces.length)]));
     document.querySelectorAll(".rv-banner").forEach(function (b) {
@@ -909,7 +958,7 @@
   function draftKey() { return "draft:" + repoName() + ":" + (paper().file || window.location.pathname); }
   function readDraft() {
     var d = load(draftKey(), null);
-    if (!d || typeof d !== "object") return { rec: "", coi: false, coiText: "", text: "", comments: [] };
+    if (!d || typeof d !== "object") return { protected: false, rec: "", coi: false, coiText: "", text: "", comments: [] };
     d.comments = normalizeComments(d.comments);
     return d;
   }
@@ -948,6 +997,7 @@
     var old = readDraft();
     meta = meta || { discussion: old.discussion || null, posted: old.posted || null };
     var d = {
+      protected: !!values.protected,
       rec: values.rec || "",
       coi: !!values.coi,
       coiText: values.coiText || "",
@@ -1067,10 +1117,10 @@
     });
   }
 
-  function groupedPassages(filterLogin) {
+  function groupedPassages(filterKey) {
     var list = (reviews && reviews.reviewers) || [];
-    var filtered = filterLogin
-      ? list.filter(function (r) { return r.login.toLowerCase() === filterLogin.toLowerCase(); })
+    var filtered = filterKey
+      ? list.filter(function (r) { return reviewerKey(r) === filterKey; })
       : list;
     var byBlock = {};
     var groups = [];
@@ -1083,8 +1133,7 @@
         }
         if (!byBlock[c.blockId].quote && c.quote) byBlock[c.blockId].quote = c.quote;
         byBlock[c.blockId].items.push({
-          login: r.login,
-          avatar: r.avatar,
+          review: r,
           url: r.url,
           recommendation: r.recommendation,
           body: c.body,
@@ -1134,7 +1183,7 @@
   var viewUI = null;
   var viewSubTab = "all"; // "all" | "passages"
   var viewSubTabChosen = false;
-  var viewFilter = null;  // null (all reviewers) | login
+  var viewFilter = null;  // null (all reviewers) | reviewerKey()
   var sectionOnly = true;
   var pinnedSectionKey = null;
   var pinnedSectionTimer = null;
@@ -1705,19 +1754,19 @@
     viewUI.filterBar.appendChild(allBtn);
 
     list.forEach(function (r) {
-      var active = viewFilter && viewFilter.toLowerCase() === r.login.toLowerCase();
+      var active = viewFilter === reviewerKey(r);
       var pill = el("button", {
         type: "button",
         class: "rv-filter-pill",
         "aria-pressed": active ? "true" : "false",
         onclick: function () {
-          viewFilter = active ? null : r.login;
+          viewFilter = active ? null : reviewerKey(r);
           renderViewPanel();
           if (isView()) { detachBlocks(); attachViewBlocks(); }
         },
       }, [
-        avatar("rv-filter-avatar", 18, r.login, r.avatar),
-        el("span", {}, ["@" + r.login]),
+        reviewerAvatar("rv-filter-avatar", 18, r),
+        el("span", {}, [reviewerName(r)]),
       ]);
       viewUI.filterBar.appendChild(pill);
     });
@@ -1734,11 +1783,11 @@
     if (dt) metaBits.push(dt);
 
     var authorNode = r.url
-      ? el("a", { class: "rv-review-author", href: r.url, target: "_blank", rel: "noopener" }, ["@" + r.login])
-      : el("span", { class: "rv-review-author" }, ["@" + r.login]);
+      ? el("a", { class: "rv-review-author", href: r.url, target: "_blank", rel: "noopener" }, [reviewerName(r)])
+      : el("span", { class: "rv-review-author" }, [reviewerName(r)]);
 
     var head = el("div", { class: "rv-review-card-head" }, [
-      avatar("rv-review-avatar", 30, r.login, r.avatar),
+      reviewerAvatar("rv-review-avatar", 30, r),
       el("div", { class: "rv-review-who" }, [
         authorNode,
         metaBits.length ? el("span", { class: "rv-review-date" }, [metaBits.join(" · ")]) : null,
@@ -1747,6 +1796,10 @@
     ]);
 
     var children = [head];
+
+    if (r.editedByOther) {
+      children.push(el("p", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]));
+    }
 
     if (r.coi && r.coiText) {
       children.push(el("p", { class: "rv-review-coi" }, [
@@ -1830,14 +1883,14 @@
       var body = el("div", { class: "rv-note-body markdown-body" });
       renderLocalMarkdown(body, it.body, "");
       var author = it.url
-        ? el("a", { class: "rv-thread-author", href: it.url, target: "_blank", rel: "noopener" }, ["@" + it.login])
-        : el("span", { class: "rv-thread-author" }, ["@" + it.login]);
+        ? el("a", { class: "rv-thread-author", href: it.url, target: "_blank", rel: "noopener" }, [reviewerName(it.review)])
+        : el("span", { class: "rv-thread-author" }, [reviewerName(it.review)]);
       var recTag = it.recommendation
         ? el("span", { class: "rv-rec-pill rv-rec-pill-sm", "data-rec": it.recommendation }, [S["rec_" + it.recommendation] || it.recommendation])
         : null;
       return el("div", { class: "rv-thread-item" }, [
         el("div", { class: "rv-thread-item-head" }, [
-          avatar("rv-thread-avatar", 20, it.login, it.avatar),
+          reviewerAvatar("rv-thread-avatar", 20, it.review),
           author,
           recTag,
         ]),
@@ -1858,13 +1911,13 @@
   function renderViewPanel() {
     if (!viewUI) return;
     var list = (reviews && reviews.reviewers) || [];
-    if (viewFilter && !list.some(function (r) { return r.login.toLowerCase() === viewFilter.toLowerCase(); })) {
+    if (viewFilter && !list.some(function (r) { return reviewerKey(r) === viewFilter; })) {
       viewFilter = null;
     }
     renderFilterBar(list);
 
     var filtered = viewFilter
-      ? list.filter(function (r) { return r.login.toLowerCase() === viewFilter.toLowerCase(); })
+      ? list.filter(function (r) { return reviewerKey(r) === viewFilter; })
       : list;
     var passages = groupedPassages(viewFilter);
 
@@ -1974,6 +2027,7 @@
       form.rec.disabled = locked;
       form.coi.disabled = locked;
       form.coiText.disabled = locked;
+      updateProtectOption();
       form.text.disabled = locked;
       form.cards.querySelectorAll("textarea.rv-card-input").forEach(function (ta) {
         ta.disabled = locked;
@@ -2125,6 +2179,26 @@
       f.coiWrap,
     ]);
 
+    // Protected identity: offered only when the repository allows it.
+    var protId = id("protect"), protHintId = id("hint");
+    f.protect = el("input", { type: "checkbox", id: protId, "aria-describedby": protHintId });
+    f.protectAge = el("li", { hidden: "" });
+    f.protectFixed = el("p", { class: "rv-field-hint", hidden: "" }, [S.protectedFixed]);
+    f.protectField = el("div", { class: "rv-field rv-protect", hidden: "" }, [
+      el("label", { for: protId, class: "rv-check" }, [f.protect, el("span", {}, [S.protectedCheck])]),
+      el("div", { id: protHintId, class: "rv-protect-detail" }, [
+        el("p", { class: "rv-field-hint" }, [S.protectedHow]),
+        el("ul", { class: "rv-protect-points" }, [
+          el("li", {}, [S.protectedVerified]),
+          f.protectAge,
+          el("li", {}, [S.protectedOnePerPaper]),
+          el("li", {}, [S.protectedOperator]),
+          el("li", {}, [S.protectedEditHere]),
+        ]),
+      ]),
+      f.protectFixed,
+    ]);
+
     var textId = id("text"), hintId = id("hint");
     f.text = el("textarea", {
       id: textId, class: "form-control rv-text", rows: "8",
@@ -2141,7 +2215,7 @@
     f.summaryPanel = el("div", {
       id: summaryPaneId, role: "tabpanel", class: "rv-view",
       "aria-labelledby": f.tabSummary.id, hidden: "",
-    }, [recField, coiField, summaryField]);
+    }, [recField, coiField, f.protectField, summaryField]);
 
     // View 3: Full compiled preview
     f.previewMeta = el("div", { class: "rv-preview-meta" });
@@ -2208,7 +2282,7 @@
       f.submit,
       f.signInBtn,
       f.submittedActions,
-      el("div", { class: "rv-tray-note" }, [el("span", {}, [fill(S.submitNote, { repo: repoName() })]), f.discard]),
+      el("div", { class: "rv-tray-note" }, [f.submitNote = el("span", {}, [fill(S.submitNote, { repo: repoName() })]), f.discard]),
       f.storage,
     ]);
 
@@ -2306,11 +2380,31 @@
       }
     }
 
+    updateProtectOption();
+    setText(form.submitNote, fill(isProtected(v, disc) ? S.submitNoteProtected : S.submitNote, { repo: repoName() }));
+
     var revert = isAuthed && disc && d.posted;
     setText(form.discard, revert ? S.discardChanges : S.discard);
     form.discard.hidden = reviewLocked || (revert ? sameValues(v, d.posted) : (valuesEmpty(v) && commentCount === 0));
     updateModeCounts();
     updateEdgeToggle();
+  }
+
+  // Protected or named is chosen once: after posting, the review keeps its kind.
+  function isProtected(values, disc) { return disc ? !!disc.protected : !!(values && values.protected); }
+  function canProtect() { return !!(config.service && window.fetch && paper().file); }
+  function protectAllowed() { return !!(reviewPolicy && reviewPolicy.protected && reviewPolicy.protected.allow); }
+
+  function updateProtectOption() {
+    if (!form) return;
+    var disc = myDiscussion();
+    if (disc) form.protect.checked = !!disc.protected;
+    form.protectField.hidden = !canProtect() || !(protectAllowed() || form.protect.checked);
+    form.protect.disabled = !!disc || reviewLocked || submitting;
+    form.protectFixed.hidden = !disc;
+    var days = protectAllowed() ? Number(reviewPolicy.protected.minAccountAgeDays) || 0 : 0;
+    form.protectAge.hidden = !days;
+    setText(form.protectAge, fill(S.protectedAge, { days: days }));
   }
 
   function showView(view) {
@@ -2526,6 +2620,7 @@
 
   function formValues() {
     return {
+      protected: form.protect.checked,
       rec: form.rec.value,
       coi: form.coi.checked,
       coiText: form.coiText.value,
@@ -2541,6 +2636,7 @@
   }
 
   function fillForm(d) {
+    form.protect.checked = isProtected(d, myDiscussion(d));
     setValue(form.rec, RECS.indexOf(d.rec) === -1 ? "" : d.rec);
     form.coi.checked = !!d.coi;
     setValue(form.coiText, d.coiText || "");
@@ -2898,7 +2994,7 @@
   }
 
   // ---- Existing Review Parsing & Adoption -------------------------------------
-  var QUERY_SEARCH = "query($q:String!){search(type:DISCUSSION,query:$q,first:20){nodes{... on Discussion{id number url body author{login} category{name slug}}}}}";
+  var QUERY_SEARCH = "query($q:String!){search(type:DISCUSSION,query:$q,first:20){nodes{... on Discussion{id number url body updatedAt author{login} category{name slug}}}}}";
 
   function parseBody(body) {
     body = String(body || "").replace(/\r\n/g, "\n");
@@ -2954,6 +3050,8 @@
     return paper().file ? meta.file === paper().file : meta.url === paperUrl();
   }
 
+  // The reader's earlier review: a named one (GitHub search, their token) or a
+  // protected one (the service, which alone can tell which is theirs).
   function findExisting() {
     var login = myLogin();
     if (!login || searchedFor === login || searching) return;
@@ -2961,10 +3059,15 @@
     searching = true;
     updateStatus();
     var want = category().toLowerCase();
-    gql(QUERY_SEARCH, { q: "repo:" + repoName() + " author:" + login })
+    function quiet(e) {
+      if (e && e.signin) throw e;
+      if (window.console) console.warn("quarto-opr: could not look for an earlier review", e);
+      return null;
+    }
+    var named = gql(QUERY_SEARCH, { q: "repo:" + repoName() + " author:" + login })
       .then(function (res) {
         var remembered = myDiscussion();
-        var found = ((res.search && res.search.nodes) || []).filter(function (n) {
+        return ((res.search && res.search.nodes) || []).filter(function (n) {
           if (!n || !n.id || !n.author || n.author.login.toLowerCase() !== login.toLowerCase()) return false;
           var c = n.category || {};
           if (String(c.name || "").toLowerCase() !== want && String(c.slug || "").toLowerCase() !== want) return false;
@@ -2972,23 +3075,38 @@
         }).sort(function (a, b) {
           if (remembered) return (b.id === remembered.id) - (a.id === remembered.id) || b.number - a.number;
           return b.number - a.number;
-        })[0];
+        })[0] || null;
+      })
+      .catch(quiet);
+    var prot = canProtect() ? protectedRequest("GET").catch(quiet) : Promise.resolve(null);
+    Promise.all([named, prot])
+      .then(function (res) {
+        var n = res[0], p = res[1];
         searching = false;
-        if (found) adopt(found);
+        if (n && p) {
+          // Both (the index counts only the latest): the one this browser posted, else the latest.
+          var remembered = myDiscussion();
+          if (remembered) n = remembered.protected ? null : n;
+          else if (Date.parse(p.updated || 0) > Date.parse(n.updatedAt || 0)) n = null;
+          if (n) p = null;
+        }
+        if (p) adopt({ id: p.id, number: p.number, url: p.url, body: p.body, author: { login: login } }, p.code);
+        else if (n) adopt(n);
         updateStatus();
       })
       .catch(function (e) {
         searching = false;
         updateStatus();
         if (e && e.signin) return lostAuth();
-        if (window.console) console.warn("quarto-opr: could not look for an earlier review", e);
       });
   }
 
-  function adopt(n) {
+  function adopt(n, code) {
     var parsed = parseBody(n.body);
     var meta = parsed.meta || {};
+    var prot = typeof code === "string" && !!code;
     var posted = {
+      protected: prot,
       rec: RECS.indexOf(meta.recommendation) === -1 ? "" : meta.recommendation,
       coi: !!meta.coi,
       coiText: meta.coiText || "",
@@ -2996,10 +3114,12 @@
       comments: parsed.comments || [],
     };
     var disc = { id: n.id, number: n.number, url: n.url, login: n.author.login };
+    if (prot) { disc.protected = true; disc.code = code; }
     var d = readDraft();
     var mine = myDiscussion(d);
     var local = mine && mine.id !== n.id ? { comments: [] } : d;
     var values = valuesEmpty(local) ? posted : local;
+    values.protected = prot;
     writeDraft(values, { discussion: disc, posted: posted });
     reviewLocked = sameValues(values, posted);
     addMyReview(disc, posted);
@@ -3025,18 +3145,23 @@
     var d = readDraft();
     var disc = myDiscussion(d);
     var login = a.login;
+    var prot = isProtected(values, disc);
     setBusy(true);
-    var done = disc ? updateReview(disc, d.posted, values, login) : createReview(values, login);
+    var done = prot ? submitProtected(disc, d.posted, values)
+      : disc ? updateReview(disc, d.posted, values, login) : createReview(values, login);
     done
       .then(function (posted) {
         var cleanedValues = {
+          protected: prot,
           rec: values.rec,
           coi: values.coi,
           coiText: values.coiText,
           text: values.text,
           comments: nonEmptyComments(values),
         };
-        var meta = { discussion: { id: posted.id, number: posted.number, url: posted.url, login: login }, posted: cleanedValues };
+        var mine = { id: posted.id, number: posted.number, url: posted.url, login: login };
+        if (prot) { mine.protected = true; mine.code = posted.code || (disc && disc.code) || ""; }
+        var meta = { discussion: mine, posted: cleanedValues };
         writeDraft(cleanedValues, meta);
         commentsState = sortCommentsByDocument(cleanedValues.comments);
         reviewLocked = true;
@@ -3044,7 +3169,7 @@
         setBusy(false);
         applyLockState();
         updateStatus();
-        addMyReview(posted, cleanedValues);
+        addMyReview(mine, cleanedValues);
         celebrateSubmitted(posted);
       })
       .catch(function (e) {
@@ -3097,6 +3222,42 @@
       });
   }
 
+  // Protected reviews go through the service, which posts them as the App.
+  function protectedRequest(method, body) {
+    return ensureToken()
+      .then(function (token) {
+        var q = "?repo=" + encodeURIComponent(repoName());
+        if (method === "GET") q += "&category=" + encodeURIComponent(category()) + "&file=" + encodeURIComponent(paper().file || "");
+        var headers = { Authorization: "Bearer " + token };
+        if (body) headers["Content-Type"] = "application/json";
+        return fetch(service("/protected") + q, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+          .catch(function () { throw { network: true }; });
+      })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (r.ok) return j;
+          if (r.status === 401) throw { signin: true };
+          if (method === "GET" && r.status === 404 && j.error === "not_found") return null;
+          throw { kind: "protected", status: r.status, error: j.error || "", days: j.minAccountAgeDays };
+        });
+      });
+  }
+
+  function submitProtected(disc, posted, values) {
+    return protectedRequest("POST", {
+      repo: repoName(),
+      category: category(),
+      file: paper().file,
+      title: discussionTitle(null),
+      body: discussionBody(values),
+      number: disc ? disc.number : undefined,
+      note: disc ? changeNote(posted, values) : undefined,
+    }).then(function (j) {
+      if (!j || !j.number) throw { message: "no discussion was returned" };
+      return j;
+    });
+  }
+
   function changeNote(before, after) {
     var p = paper();
     var version = [];
@@ -3116,6 +3277,17 @@
     if (e.kind === "noRepo") return fill(S.errNoRepo, v);
     if (e.kind === "disabled") return fill(S.errDisabled, v);
     if (e.kind === "noCategory") { v.available = e.available || S.errNone; return fill(S.errNoCategory, v); }
+    if (e.kind === "protected") {
+      if (e.error === "not_allowed") return S.errProtNotAllowed;
+      if (e.error === "account_too_new") return fill(S.errProtTooNew, { days: e.days || 0 });
+      if (e.error === "blocked") return S.errProtBlocked;
+      if (e.error === "origin_not_declared") return fill(S.signInOrigin, { repo: repoName(), origin: window.location.origin });
+      if (e.status === 409) return S.errProtNamed;
+      if (e.status === 501) return S.errProtUnavailable;
+      if (e.status === 404) return fill(S.errNoAccess, v);
+      v.message = e.error || "HTTP " + e.status;
+      return fill(S.errFailed, v);
+    }
     var errs = e.errors || [];
     var types = errs.map(function (x) { return x.type; });
     var msg = errs.map(function (x) { return x.message; }).concat(e.message ? [e.message] : []).join("; ");
@@ -3129,7 +3301,8 @@
   function discussionTitle(login) {
     var p = paper();
     var version = p.version ? " (v" + String(p.version).replace(/^v/i, "") + ")" : "";
-    return "Review by @" + login + ": " + paperTitle() + version;
+    // A protected review's title must not name the reviewer.
+    return (login ? "Review by @" + login : "Protected review") + ": " + paperTitle() + version;
   }
 
   function cell(s) { return String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>"); }
