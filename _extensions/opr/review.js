@@ -7,12 +7,45 @@
 
   // Every reader-facing string; `opr: strings:` in the page config overrides any of them.
   var STRINGS = {
-    stateReviewed: "Reviewed",
-    reviewedBy: "Reviewed by {names}",
+    // The banner. Its status line and links are first rendered by opr.lua,
+    // which shares these keys: bannerLabel, bannerTitle, stateChecking,
+    // historyLink, writeReview.
+    stateChecking: "Checking reviews…",
+    stateReviewed: "Peer reviewed · v{version}",
+    stateReviewedNoVersion: "Peer reviewed",
+    stateUnreviewed: "Not yet peer reviewed",
+    stateStale: "Reviews apply to v{version}",
+    stateStaleNoVersion: "Reviews apply to an earlier version",
+    stateClosed: "Not taking new reviews",
+    stateUnavailable: "Review status unavailable",
+    ledeNone: "No one has reviewed this paper yet. It is published by its authors without independent review, so read it as you would a preprint.",
+    reviewedBy: "Reviewed by {names}.",
+    ledeMixed: "{current} reviewed this version; {earlier} reviewed {version}.",
+    ledeStale: "Reviewed by {names} on {version}. This is version {current}: it has changed since, and the changes have not been reviewed.",
+    ledeClosed: "The authors are not taking new reviews.",
+    versionNamed: "version {version}",
+    versionEarlier: "an earlier version",
+    protectedInText: "a protected reviewer",
     and: "and",
     andOthers: "{n} other||{n} others",
+    writeReview: "Write a review",
+    writeFirstReview: "Write the first review",
+    details: "Details",
+    scaleCount: "{n} {term}",
+    scaleCountEarlier: "{n} on {version}",
+    scaleDot: "{name}: {term}",
+    scaleDotEarlier: "{name}: {term}, on {version}",
+    legendCurrent: "Assessed this version",
+    legendEarlier: "Assessed another version",
+    detailsVersion: "Reviewed v{version}",
+    detailsVersionEarlier: "Reviewed v{version}, not this version",
+    detailsNoVersion: "Version not recorded",
+    detailsNoVersionEarlier: "Version not recorded, so not this version",
+    noCoi: "No competing interests",
+    disclosure: "Open identities · reviews are public · managed by the authors, with no independent editor",
+    disclosureProtected: " · protected reviews allowed",
     exitReview: "Exit review",
-    readReviews: "Read reviews",
+    readReviews: "Read the reviews",
     hideReviews: "Hide reviews",
     reviewThanks: "Thanks for reviewing, {login}",
     reviewHow: "Click any paragraph to add a comment card in the sidebar. Your review is posted as a GitHub Discussion in {repo}.",
@@ -511,8 +544,8 @@
     document.querySelectorAll(".rv-banner").forEach(function (b) {
       var old = b.querySelector(".rv-banner-reviewing");
       if (old) old.parentNode.removeChild(old);
-      var cta = b.querySelector(".rv-banner-cta");
-      if (cta) cta.hidden = reviewing;
+      var actions = b.querySelector(".rv-banner-actions");
+      if (actions) actions.hidden = reviewing;
       if (!reviewing) return;
       var login = "@" + a.login;
       var how = [fill(S.reviewHow, { repo: repoName() }) + " "];
@@ -687,7 +720,7 @@
       return;
     }
     if (!config.service || !window.fetch) {
-      maybeHydrateBodiesFromGitHub();
+      if (!maybeHydrateBodiesFromGitHub()) reviewsUnavailable();
       return;
     }
     reviewsLoading = true;
@@ -709,6 +742,7 @@
       .catch(function (e) {
         reviewsLoading = false;
         if (window.console) console.info("quarto-opr: no review index", e);
+        reviewsUnavailable();
         if (!maybeHydrateBodiesFromGitHub() && isView()) renderViewPanel();
       });
   }
@@ -741,6 +775,7 @@
       .then(function (res) {
         reviewsLoading = false;
         if (!res || !res.repository || !res.repository.discussions) {
+          reviewsUnavailable();
           if (isView()) renderViewPanel();
           return;
         }
@@ -788,12 +823,14 @@
         if (hydrated.length || hiddenList.length) {
           reviewsFromGitHub = true;
           setReviewsData(hydrated, hydrated.length, hiddenList);
-        } else if (isView()) {
-          renderViewPanel();
+        } else {
+          reviewsUnavailable();
+          if (isView()) renderViewPanel();
         }
       })
       .catch(function (e) {
         reviewsLoading = false;
+        reviewsUnavailable();
         if (e && e.signin) return lostAuth();
         if (isView()) renderViewPanel();
       });
@@ -854,67 +891,350 @@
     updateEdgeToggle();
   }
 
-  function showReviews() {
-    showHiddenInBanner();
-    if (!reviews || !reviews.count) return;
+  // ---- Banner State -----------------------------------------------------------
+  // "loading" until the index (or GitHub) answers, then "ready"; "error" when
+  // neither did. The banner never claims "not yet peer reviewed" while loading.
+  var bannerStatus = "loading";
+  var detailsOpen = false;
+
+  // "v1.0 " and "1.0" are the same version.
+  function normVersion(v) { return String(v === null || v === undefined ? "" : v).trim().replace(/^v/i, ""); }
+  function paperVersion() { return normVersion(paper().version); }
+  // A review of the version on screen. With no paper version, every review is.
+  function isCurrent(r) {
+    var pv = paperVersion();
+    return !pv || normVersion(r.version) === pv;
+  }
+  // The most common recorded version among the reviews, or "".
+  function commonVersion(list) {
+    var n = {}, best = "";
+    list.forEach(function (r) {
+      var v = normVersion(r.version);
+      if (!v) return;
+      n[v] = (n[v] || 0) + 1;
+      if (!best || n[v] > n[best]) best = v;
+    });
+    return best;
+  }
+  // The version they all reviewed, when it is one recorded version, else "".
+  function sharedVersion(list) {
+    var v = commonVersion(list);
+    return v && list.every(function (r) { return normVersion(r.version) === v; }) ? v : "";
+  }
+  function versionPhrase(list) {
+    var v = sharedVersion(list);
+    return v ? fill(S.versionNamed, { version: v }) : S.versionEarlier;
+  }
+
+  // The banner's state, computed from the reviews, `open` and the paper version.
+  function bannerState() {
+    if (bannerStatus !== "ready" || !reviews) return { key: bannerStatus === "error" ? "error" : "loading" };
     var list = reviews.reviewers;
+    var current = list.filter(isCurrent);
+    var earlier = list.filter(function (r) { return !isCurrent(r); });
+    var st = { list: list, current: current, earlier: earlier, count: reviews.count };
+    // "Revised after review" (blue) would go here: it needs an author response
+    // linked to a version, which reviews cannot record yet.
+    if (!reviews.count) st.key = "unreviewed";
+    else if (current.length || !list.length) st.key = "reviewed";
+    else st.key = "stale";
+    st.pillKey = canWrite() ? st.key : "closed";
+    return st;
+  }
+
+  function pillText(st) {
+    var pv = paperVersion();
+    if (st.key === "loading") return S.stateChecking || "";
+    if (st.key === "error") return S.stateUnavailable;
+    if (st.pillKey === "closed") return S.stateClosed;
+    if (st.key === "unreviewed") return S.stateUnreviewed;
+    if (st.key === "reviewed") return pv ? fill(S.stateReviewed, { version: pv }) : S.stateReviewedNoVersion;
+    var old = commonVersion(st.earlier);
+    return old ? fill(S.stateStale, { version: old }) : S.stateStaleNoVersion;
+  }
+
+  // A template filled with text or nodes: "{names}" may be a list of links.
+  function fillNodes(s, vars) {
+    var out = [];
+    String(s).split(/(\{\w+\})/).forEach(function (part) {
+      var m = /^\{(\w+)\}$/.exec(part);
+      var v = m && m[1] in vars ? vars[m[1]] : part;
+      if (Array.isArray(v)) out = out.concat(v);
+      else if (v !== "" && v !== null && v !== undefined) out.push(typeof v === "number" ? String(v) : v);
+    });
+    return out;
+  }
+
+  // "@a, @b and 2 others": up to three names, each linked to their review.
+  function nameList(list, total) {
     var shown = list.slice(0, 3);
-    var others = Math.max(0, reviews.count - shown.length);
-    var names = [];
+    var others = Math.max(0, (total || list.length) - shown.length);
+    var out = [];
     shown.forEach(function (r, i) {
-      if (i > 0) names.push(i === shown.length - 1 && !others ? " " + S.and + " " : ", ");
-      names.push(r.url ? el("a", { href: r.url }, [reviewerName(r)]) : reviewerName(r));
+      if (i > 0) out.push(i === shown.length - 1 && !others ? " " + S.and + " " : ", ");
+      var name = r.protected ? S.protectedInText : "@" + r.login;
+      out.push(r.url ? el("a", { href: r.url }, [name]) : name);
     });
-    if (others) names.push(" " + S.and + " " + fill(S.andOthers, { n: others }));
-    var parts = String(S.reviewedBy).split("{names}");
-    var text = [parts[0]].concat(names, parts.length > 1 ? [parts[1]] : []);
-    var faces = list.slice(0, 5).map(function (r) {
-      return reviewerAvatar("", 30, r);
-    });
-    if (reviews.count > faces.length) faces.push(el("span", { class: "rv-banner-more" }, ["+" + (reviews.count - faces.length)]));
-    document.querySelectorAll(".rv-banner").forEach(function (b) {
-      var people = b.querySelector(".rv-banner-people");
-      if (people) {
-        people.textContent = "";
-        people.appendChild(el("span", { class: "rv-banner-avatars", "aria-hidden": "true" }, faces.map(function (f) { return f.cloneNode(true); })));
-        people.appendChild(el("span", { class: "rv-banner-people-text" }, text.map(function (t) { return typeof t === "string" ? t : t.cloneNode(true); })));
-        var readBtn = el("button", {
-          type: "button",
-          class: "rv-banner-read",
-          "aria-pressed": isView() ? "true" : "false",
-          onclick: function () { setMode(isView() ? "hidden" : "view", true); },
-        }, [isView() ? S.hideReviews : S.readReviews + " (" + reviews.count + ")"]);
-        people.appendChild(readBtn);
+    if (others) out.push(" " + S.and + " " + fill(S.andOthers, { n: others }));
+    return out;
+  }
+
+  function ledeNodes(st) {
+    var out;
+    if (st.key === "unreviewed") out = [S.ledeNone];
+    else if (st.key === "stale") {
+      out = fillNodes(S.ledeStale, { names: nameList(st.list, st.count), version: versionPhrase(st.earlier), current: paperVersion() });
+    } else {
+      out = fillNodes(S.reviewedBy, { names: nameList(st.list, st.count) });
+      if (st.current.length && st.earlier.length) {
+        out.push(" ");
+        out = out.concat(fillNodes(S.ledeMixed, {
+          current: nameList(st.current), earlier: nameList(st.earlier), version: versionPhrase(st.earlier),
+        }));
       }
-      var pill = b.querySelector(".rv-banner-state");
-      if (pill) {
-        pill.setAttribute("data-state", "reviewed");
-        pill.textContent = S.stateReviewed;
+    }
+    if (st.pillKey === "closed") out.push(" " + S.ledeClosed);
+    return out;
+  }
+
+  // A reviewer's picture: their avatar, initials if it fails, or the silhouette.
+  function face(r, size, cls) {
+    var node;
+    var initials = function () {
+      var s = el("span", { class: "rv-face-initials" }, [String(r.login || "?").replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?"]);
+      s.style.width = s.style.height = size + "px";
+      return s;
+    };
+    if (r.protected) {
+      node = reviewerAvatar("", size, r);
+      node.removeAttribute("role");
+      node.removeAttribute("aria-label");
+    } else {
+      var src = r.avatar || (r.login ? "https://github.com/" + encodeURIComponent(r.login) + ".png?size=" + size * 2 : "");
+      if (src) {
+        node = el("img", { src: src, alt: "", width: String(size), height: String(size), loading: "lazy" });
+        node.addEventListener("error", function () {
+          var ini = initials();
+          ini.className = "rv-face-initials " + node.className;
+          if (node.parentNode) node.parentNode.replaceChild(ini, node);
+        });
+      } else {
+        node = initials();
       }
+    }
+    node.classList.add("rv-face");
+    if (cls) node.classList.add(cls);
+    if (!isCurrent(r)) node.classList.add("rv-earlier");
+    return node;
+  }
+
+  // Where a review sits on a scale: by term key, else by rank when the scale
+  // has as many terms as when it was assessed. -1 when it is not on the scale.
+  function placeOn(sc, r) {
+    var a = r.assessment && r.assessment[sc.id];
+    if (!a) return -1;
+    for (var i = 0; i < sc.terms.length; i++) if (sc.terms[i].key === a.term) return i;
+    return a.of === sc.terms.length ? a.rank : -1;
+  }
+
+  function scaleRows(st) {
+    var list = scales();
+    var any = list.some(function (sc) { return st.list.some(function (r) { return placeOn(sc, r) !== -1; }); });
+    if (!any) return null;
+    var someEarlier = false;
+    var rows = list.map(function (sc) {
+      var n = sc.terms.length;
+      var placed = st.list.map(function (r) { return { r: r, i: placeOn(sc, r), old: !isCurrent(r) }; })
+        .filter(function (x) { return x.i !== -1; });
+      var track = el("div", { class: "rv-scale-track", "aria-hidden": "true" });
+      sc.terms.forEach(function (t, i) {
+        var tick = el("span", { class: "rv-scale-tick" });
+        tick.style.left = (n > 1 ? i / (n - 1) * 100 : 50) + "%";
+        track.appendChild(tick);
+      });
+      var groups = {};
+      placed.forEach(function (x) { (groups[x.i] = groups[x.i] || []).push(x); });
+      var sr = [];
+      Object.keys(groups).forEach(function (k) {
+        var g = groups[k];
+        // Earlier versions first, so the current reviews sit on top.
+        g.sort(function (a, b) { return (b.old ? 1 : 0) - (a.old ? 1 : 0); });
+        g.forEach(function (x, j) {
+          var term = sc.terms[x.i].label;
+          var who = reviewerName(x.r);
+          var label = x.old
+            ? fill(S.scaleDotEarlier, { name: who, term: term, version: x.r.version ? "v" + normVersion(x.r.version) : S.versionEarlier })
+            : fill(S.scaleDot, { name: who, term: term });
+          var dot = el("span", { class: "rv-scale-dot" + (x.old ? " rv-earlier" : ""), title: label }, [face(x.r, 24)]);
+          dot.style.left = (n > 1 ? (1 - x.i / (n - 1)) * 100 : 50) + "%";
+          dot.style.transform = "translateX(" + ((j - (g.length - 1) / 2) * 16) + "px)";
+          track.appendChild(dot);
+          if (x.old) someEarlier = true;
+        });
+      });
+      placed.forEach(function (x) {
+        sr.push(x.old
+          ? fill(S.scaleDotEarlier, { name: reviewerName(x.r), term: sc.terms[x.i].label, version: x.r.version ? "v" + normVersion(x.r.version) : S.versionEarlier })
+          : fill(S.scaleDot, { name: reviewerName(x.r), term: sc.terms[x.i].label }));
+      });
+      var count = [];
+      sc.terms.forEach(function (t, i) {
+        var k = placed.filter(function (x) { return x.i === i && !x.old; }).length;
+        if (!k) return;
+        if (count.length) count.push(", ");
+        count = count.concat(fillNodes(S.scaleCount, { n: el("strong", {}, [String(k)]), term: t.label.toLocaleLowerCase() }));
+      });
+      var old = placed.filter(function (x) { return x.old; });
+      if (old.length) {
+        if (count.length) count.push("; ");
+        var ov = sharedVersion(old.map(function (x) { return x.r; }));
+        count.push(fill(S.scaleCountEarlier, { n: old.length, version: ov ? "v" + ov : S.versionEarlier }));
+      }
+      if (!count.length) count = [S.scaleNotAssessed];
+      return el("div", { class: "rv-scale-row" }, [
+        el("div", { class: "rv-scale-name" }, [
+          el("strong", {}, [sc.label]),
+          sc.question ? el("span", { class: "rv-scale-q" }, [sc.question]) : null,
+        ]),
+        el("div", { class: "rv-scale-axis" }, [
+          track,
+          el("div", { class: "rv-scale-ends", "aria-hidden": "true" }, [
+            el("span", {}, [sc.terms[n - 1].label]),
+            el("span", {}, [sc.terms[0].label]),
+          ]),
+          el("span", { class: "rv-sr-only" }, [sc.label + ": " + (sr.length ? sr.join("; ") : S.scaleNotAssessed) + "."]),
+        ]),
+        el("p", { class: "rv-scale-count" }, count),
+      ]);
     });
+    var box = el("div", { class: "rv-banner-scales" }, rows);
+    if (someEarlier) {
+      box.appendChild(el("p", { class: "rv-scale-legend" }, [
+        el("span", {}, [el("i", { class: "rv-legend-dot", "aria-hidden": "true" }), S.legendCurrent]),
+        el("span", {}, [el("i", { class: "rv-legend-dot rv-earlier", "aria-hidden": "true" }), S.legendEarlier]),
+      ]));
+    }
+    return box;
+  }
+
+  // Details: who each reviewer is, the version they reviewed, their interests.
+  function detailsBox(st, id) {
+    var rows = st.list.map(function (r) {
+      var old = !isCurrent(r);
+      var v = normVersion(r.version);
+      var bits = [
+        v ? fill(old ? S.detailsVersionEarlier : S.detailsVersion, { version: v })
+          : (old ? S.detailsNoVersionEarlier : S.detailsNoVersion),
+        r.coi ? S.coiLabel + ": " + (r.coiText || "") : S.noCoi,
+      ];
+      var name = reviewerName(r);
+      return el("li", { class: "rv-banner-person" + (old ? " rv-earlier" : "") }, [
+        face(r, 28),
+        el("div", { class: "rv-banner-person-text" }, [
+          r.url ? el("a", { class: "rv-banner-person-name", href: r.url }, [name]) : el("span", { class: "rv-banner-person-name" }, [name]),
+          el("span", { class: "rv-banner-person-meta" }, [bits.join(" · ")]),
+          r.recommendation
+            ? el("span", { class: "rv-banner-person-rec" }, [S.recommendation + ": " + (S["rec_" + r.recommendation] || r.recommendation)])
+            : null,
+          r.editedByOther ? el("span", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]) : null,
+        ]),
+      ]);
+    });
+    var allow = reviewPolicy && reviewPolicy.protected && reviewPolicy.protected.allow;
+    return el("div", { class: "rv-banner-details", id: id, hidden: detailsOpen ? null : "" }, [
+      rows.length ? el("ul", { class: "rv-banner-people" }, rows) : null,
+      el("p", { class: "rv-banner-disclosure" }, [S.disclosure + (allow ? S.disclosureProtected : "")]),
+    ]);
   }
 
   // "1 review hidden by the authors: code of conduct", one line per reason.
-  function showHiddenInBanner() {
+  function hiddenLine() {
     var byReason = {};
     var order = [];
     ((reviews && reviews.hidden) || []).forEach(function (h) {
       if (!byReason[h.reason]) { byReason[h.reason] = 0; order.push(h.reason); }
       byReason[h.reason]++;
     });
-    document.querySelectorAll(".rv-banner").forEach(function (b) {
-      var old = b.querySelector(".rv-banner-hidden");
-      if (old) old.parentNode.removeChild(old);
-      if (!order.length) return;
+    if (!order.length) return null;
+    return el("p", { class: "rv-banner-hidden" }, order.map(function (reason) {
+      return el("button", {
+        type: "button",
+        class: "rv-banner-hidden-link",
+        onclick: function () { setMode("view", true); },
+      }, [fill(S.hiddenBanner, { n: byReason[reason], reason: hiddenReasonLabel(reason) })]);
+    }));
+  }
+
+  function toggleDetails(ev) {
+    detailsOpen = !detailsOpen;
+    document.querySelectorAll(".rv-banner-details").forEach(function (d) { d.hidden = !detailsOpen; });
+    document.querySelectorAll(".rv-banner-more-btn").forEach(function (b) { b.setAttribute("aria-expanded", detailsOpen ? "true" : "false"); });
+    if (ev && ev.currentTarget) ev.currentTarget.focus();
+  }
+
+  // Fills in the banner opr.lua rendered: the state, the sentence, the scales,
+  // Details, and the read and Details buttons. Its links are left in place.
+  function renderBanner() {
+    var st = bannerState();
+    document.querySelectorAll(".rv-banner").forEach(function (b, bi) {
+      b.querySelectorAll("[data-rv-dyn]").forEach(function (x) { x.parentNode.removeChild(x); });
+      b.setAttribute("data-state", st.pillKey || st.key);
+      var pill = b.querySelector(".rv-banner-state");
+      if (pill) {
+        pill.setAttribute("data-state", st.pillKey || st.key);
+        pill.textContent = pillText(st);
+      }
       var main = b.querySelector(".rv-banner-main") || b;
-      main.appendChild(el("p", { class: "rv-banner-hidden" }, order.map(function (reason) {
-        return el("button", {
+      var head = b.querySelector(".rv-banner-head");
+      var actions = b.querySelector(".rv-banner-actions");
+      var dyn = function (node) { if (node) node.setAttribute("data-rv-dyn", ""); return node; };
+      var before = function (node) { if (node) main.insertBefore(dyn(node), actions && actions.parentNode === main ? actions : null); };
+
+      if (st.key === "loading" || st.key === "error") return;
+
+      if (head && st.list.length) {
+        var faces = st.list.slice(0, 5).map(function (r) { return face(r, 28); });
+        if (st.count > faces.length) faces.push(el("span", { class: "rv-face rv-faces-more" }, ["+" + (st.count - faces.length)]));
+        head.appendChild(dyn(el("span", { class: "rv-banner-faces", "aria-hidden": "true" }, faces)));
+      }
+      before(el("p", { class: "rv-banner-lede" }, ledeNodes(st)));
+      before(hiddenLine());
+      before(scaleRows(st));
+      var did = "rv-banner-details-" + bi;
+      before(detailsBox(st, did));
+
+      if (!actions) return;
+      if (st.count) {
+        actions.insertBefore(dyn(el("button", {
           type: "button",
-          class: "rv-banner-hidden-link",
-          onclick: function () { setMode("view", true); },
-        }, [fill(S.hiddenBanner, { n: byReason[reason], reason: hiddenReasonLabel(reason) })]);
-      })));
+          class: "rv-banner-read",
+          "aria-pressed": isView() ? "true" : "false",
+          onclick: function () { setMode(isView() ? "hidden" : "view", true); },
+        }, [S.readReviews])), actions.firstChild);
+      }
+      var write = actions.querySelector("a.rv-review-toggle");
+      actions.insertBefore(dyn(el("button", {
+        type: "button",
+        class: "rv-banner-more-btn",
+        "aria-expanded": detailsOpen ? "true" : "false",
+        "aria-controls": did,
+        onclick: toggleDetails,
+      }, [S.details])), write);
+      if (write) write.dataset.label = st.count ? S.writeReview : S.writeFirstReview;
     });
+    updateToggleText();
+  }
+
+  function showReviews() {
+    bannerStatus = "ready";
+    renderBanner();
+  }
+
+  // The index did not answer: say so, unless reviews came from elsewhere.
+  function reviewsUnavailable() {
+    if (reviews) return;
+    bannerStatus = "error";
+    renderBanner();
   }
 
   // ---- Auth -------------------------------------------------------------------

@@ -7,18 +7,17 @@ local DEFAULT_SERVICE = "https://opr.nectric.com.au"
 local DEFAULT_CLIENT_ID = "Iv23li95X3wV9nPUqBjh"  -- its GitHub App (Open Peer Review)
 local DEFAULT_CATEGORY = "General"
 
+-- Strings for the banner as rendered, before review.js loads the index.
+-- `opr: strings:` overrides them; review.js shares the same keys.
 local S = {
   bannerLabel = "Peer review",
   bannerTitle = "Open peer review",
-  stateOpen = "Open for review",
-  stateClosed = "Closed",
-  reviewsLink = "Reviews on GitHub",
-  bannerBodyOpen = "This paper is open to public review. Reviews are posted as GitHub Discussions in {repo}.",
-  bannerBodyClosed = "This paper is not taking new reviews. Earlier reviews are in GitHub Discussions in {repo}.",
-  ctaTitle = "Review this paper",
-  ctaBody = "Sign in with GitHub to write a review. Your review is posted publicly under your GitHub account.",
-  ctaButton = "Write a review",
+  stateChecking = "Checking reviews…",
+  historyLink = "Review history",
+  writeReview = "Write a review",
 }
+-- Keys these strings had before, still honoured when overridden.
+local OLD_KEYS = { historyLink = "reviewsLink", writeReview = "ctaButton" }
 
 local ICON_REVIEW = '<svg class="rv-banner-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   .. '<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>'
@@ -28,10 +27,6 @@ local str = pandoc.utils.stringify
 
 local function esc(s)
   return (tostring(s):gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" }))
-end
-
-local function fill(s, vars)
-  return (s:gsub("{(%w+)}", function(k) return vars[k] or ("{" .. k .. "}") end))
 end
 
 -- A metadata value as a Lua string, or nil when absent or empty.
@@ -305,25 +300,28 @@ local function config(meta)
   }
 end
 
+-- The neutral banner: status line, "Review history" and the write button.
+-- It claims nothing about the reviews; review.js fills in the state once the
+-- index answers. Without JavaScript the links still work.
 local function banner(c)
-  local s = setmetatable(c.strings or {}, { __index = S })
-  local state = c.open and "open" or "closed"
+  local over = c.strings or {}
+  local function s(k)
+    return over[k] or (OLD_KEYS[k] and over[OLD_KEYS[k]]) or S[k]
+  end
   local link = "https://github.com/" .. c.repo .. "/discussions/categories/" .. slug(c.category)
   local head = '<div class="rv-banner-head">' .. ICON_REVIEW
-    .. '<span class="rv-banner-title">' .. esc(s.bannerTitle) .. "</span>"
-    .. '<span class="rv-banner-state" data-state="' .. state .. '">' .. esc(c.open and s.stateOpen or s.stateClosed) .. "</span>"
-    .. '<a class="rv-original" href="' .. esc(link) .. '">' .. esc(s.reviewsLink) .. "</a></div>"
-  local body = '<p class="rv-banner-people">'
-    .. esc(fill(c.open and s.bannerBodyOpen or s.bannerBodyClosed, { repo = c.repo })) .. "</p>"
-  local cta = ""
+    .. '<span class="rv-banner-title">' .. esc(s("bannerTitle")) .. "</span>"
+    .. '<span class="rv-banner-state" data-state="loading">' .. esc(s("stateChecking")) .. "</span></div>"
+  local write = ""
   if c.open then
-    cta = '<div class="rv-banner-cta"><div class="rv-banner-cta-text"><strong>' .. esc(s.ctaTitle) .. "</strong>"
-      .. "<span>" .. esc(s.ctaBody) .. "</span></div>"
-      .. '<a class="rv-review-toggle rv-banner-button" href="?review=1">' .. ICON_GITHUB
-      .. '<span class="rv-toggle-text">' .. esc(s.ctaButton) .. "</span></a></div>"
+    write = '<a class="rv-review-toggle rv-banner-button" href="?review=1">' .. ICON_GITHUB
+      .. '<span class="rv-toggle-text">' .. esc(s("writeReview")) .. "</span></a>"
   end
-  return '<section class="rv-banner" data-state="' .. state .. '" aria-label="' .. esc(s.bannerLabel) .. '">'
-    .. '<div class="rv-banner-main">' .. head .. body .. "</div>" .. cta .. "</section>"
+  local actions = '<div class="rv-banner-actions">'
+    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. "</a>"
+    .. '<span class="rv-banner-spacer"></span>' .. write .. "</div>"
+  return '<section class="rv-banner" data-state="loading" aria-label="' .. esc(s("bannerLabel")) .. '">'
+    .. '<div class="rv-banner-main">' .. head .. actions .. "</div></section>"
 end
 
 -- Referenceable blocks: `rv-block`, an id from a hash of the block's text, and
