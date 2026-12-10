@@ -295,6 +295,26 @@ test('reviews: when write access cannot be checked, the author association decid
   assert.deepEqual(j.reviewers.map((x: any) => x.login), ['member']);
 });
 
+test('reviews: browsers keep the index no longer than the service does', async () => {
+  const maxAge = (r: Response) => Number(/max-age=(\d+)/.exec(r.headers.get('cache-control') ?? '')![1]);
+  ghMock([node(1, 'ann', meta('paper.qmd'))]);
+  const fresh = await call('/reviews?repo=o/r&file=paper.qmd&category=reviews');
+  assert.ok(maxAge(fresh) > 290 && maxAge(fresh) <= 300);
+  // from the cache: what is left of its lifetime
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 200_000;
+    const hit = await call('/reviews?repo=o/r&file=paper.qmd&category=reviews');
+    assert.ok(maxAge(hit) > 90 && maxAge(hit) <= 100, String(maxAge(hit)));
+  } finally {
+    Date.now = realNow;
+  }
+  // an index kept for a minute only is kept by browsers for a minute only
+  resetCaches();
+  ghMock([{ ...node(1, 'ann', meta('paper.qmd')), authorAssociation: 'NONE' }], { perms: { ann: 500 } });
+  assert.ok(maxAge(await call('/reviews?repo=o/r&file=paper.qmd&category=reviews')) <= 60);
+});
+
 const SOUND = { term: 'convincing', label: 'Convincing', rank: 1, of: 5 };
 
 test('reviews: assessments pass through, and reviews without one have none', async () => {

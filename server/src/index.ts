@@ -74,9 +74,13 @@ class Cache<V> {
     this.max = max;
   }
   get(k: string): V | undefined {
+    return this.entry(k)?.v;
+  }
+  /** The value and when it expires (ms since the epoch). */
+  entry(k: string): { v: V; exp: number } | undefined {
     const e = this.map.get(k);
     if (!e) return undefined;
-    if (e.exp > Date.now()) return e.v;
+    if (e.exp > Date.now()) return e;
     this.map.delete(k);
     return undefined;
   }
@@ -959,14 +963,19 @@ async function reviews(url: URL, env: Env): Promise<Response> {
   if (!file || file.length > 300 || !FILE_RE.test(file)) return json(400, { error: 'invalid file' }, PUBLIC);
   if (!CAT_RE.test(category)) return json(400, { error: 'invalid category' }, PUBLIC);
   const key = reviewsKey(repo, category, file);
-  const ok = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300', ...PUBLIC } });
-  const hit = reviewsCache.get(key);
-  if (hit) return ok(hit);
+  // Browsers and CDNs keep the index only as long as this cache still will, so
+  // a change is never shown later than the server's own lifetime allows.
+  const ok = (body: string, exp: number) =>
+    new Response(body, {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${Math.max(0, Math.floor((exp - Date.now()) / 1000))}`, ...PUBLIC },
+    });
+  const hit = reviewsCache.entry(key);
+  if (hit) return ok(hit.v, hit.exp);
   try {
     const { index, ttl } = await listReviews(env, repo, category, file);
     const body = JSON.stringify(index);
     reviewsCache.set(key, body, ttl);
-    return ok(body);
+    return ok(body, Date.now() + ttl);
   } catch (e) {
     if (e instanceof GhError && e.status === 404) {
       tokens.delete(repo.toLowerCase());
