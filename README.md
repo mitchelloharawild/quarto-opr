@@ -52,6 +52,7 @@ All options go under `opr:`. Only `repo` is required.
 | `version`  | document `version:`  | Paper version recorded with each review.                 |
 | `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
 | `guide`    | none                 | Link to your "how to review" guidance.                   |
+| `conduct`  | none                 | Link to your code of conduct. Reviewers must confirm they have read it before posting. |
 | `repo-id`  | looked up on render  | Numeric repository id; set it to render offline.         |
 | `service`  | `https://opr.nectric.com.au` | Service for sign-in and the review index.        |
 | `client-id`| the default App's    | Client ID of the GitHub App that `service` uses.         |
@@ -77,6 +78,79 @@ they close the page.
 
 Optionally, copy [`templates/opr-labels.yml`](templates/opr-labels.yml) into
 `.github/workflows/` to label each review discussion with its recommendation.
+
+## Moderation
+
+Set `conduct:` to your code of conduct (for example your repository's
+`CODE_OF_CONDUCT.md`) so reviewers agree to it before posting.
+
+To **hide** a review, on the review's GitHub discussion:
+
+1. Add the label `opr-hidden`. Create it first under Issues → Labels.
+2. Post a comment that starts with the reason, then a sentence explaining it:
+
+   ```
+   <!-- quarto-opr-hidden {"reason":"conduct"} -->
+   This review makes personal remarks about the authors.
+   ```
+
+The reason is one of `conduct` (abuse, harassment, discrimination), `spam`
+or `off-topic`. Disagreeing with a review is not a reason. Only comments by
+the repository's owner, members and collaborators count; the latest one
+wins. Without one, the review is still hidden, as "no reason given".
+
+A hidden review is not counted or shown with the others. The banner says
+how many were hidden and why, and readers can still open them, except spam,
+which only links to GitHub. To **unhide** a review, remove the label.
+Changes can take up to 5 minutes to show.
+
+To stop someone reviewing again:
+
+- **Named reviewers:** block them from your account or organisation on
+  GitHub.
+- **Protected reviewers:** add their reviewer id to `blocked` in
+  `.github/peer-review.json`. The id is the `rid` in the hidden metadata at
+  the top of the review's discussion (edit the discussion to see it).
+
+  ```json
+  { "origins": ["https://owner.github.io"],
+    "protected": { "allow": true },
+    "blocked": ["3f9a…the full 64-character rid…"] }
+  ```
+
+  The service then refuses that account on this repository, without anyone
+  learning who it is.
+
+## Protected identity
+
+Reviews are posted under the reviewer's GitHub account. You can also let
+reviewers **protect their identity**: their review is then posted by the
+Open Peer Review app and shown as "Protected reviewer · a3f9c2". Turn it on
+in `.github/peer-review.json`:
+
+```json
+{ "origins": ["https://owner.github.io"],
+  "protected": { "allow": true, "minAccountAgeDays": 180 } }
+```
+
+| Key | Default | |
+|---|---|---|
+| `protected.allow` | `false` | Offer "Protect my identity" on the review form. |
+| `protected.minAccountAgeDays` | `90` | How old a GitHub account must be to post a protected review. Old accounts make throwaway reviewers costly. |
+| `blocked` | `[]` | Reviewer ids refused protected reviews (see Moderation). |
+
+What it does and does not do:
+
+- The reviewer still signs in with GitHub, and the service checks their
+  account. Each account gets one review per paper, protected or named.
+- The reviewer id is different in every repository, so protected reviews
+  can't be linked across projects.
+- It is protected, not anonymous: whoever runs the service could find out
+  who wrote a review.
+- The reviewer can only edit a protected review from the paper's page, not
+  on GitHub.
+- Maintainers can edit any discussion. Reviews edited by someone other than
+  their author are flagged.
 
 ## Troubleshooting
 
@@ -104,6 +178,8 @@ does the two things a static site can't, both with the Open Peer Review GitHub A
   the token it hands the page reaches only that one repository.
 - **Review index.** The banner's "Reviewed by …" list, read with the App's
   installation on the repository so it works for readers who aren't signed in.
+- **Protected reviews.** Posted with the App's installation, so the reviewer
+  isn't named.
 
 To host your own, see [`server/README.md`](server/README.md), then set
 `service:` and `client-id:` (your App's client ID) under `opr:`.

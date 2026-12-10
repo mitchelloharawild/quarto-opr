@@ -9,11 +9,62 @@ a single GitHub App (the one installed on paper repositories):
 | `POST /token` | `{code, code_verifier, repo, repo_id, ticket}` → `{access_token, expires_in}`: the reader's token, limited to that one repository. CORS for the page's origin only. |
 | `GET /reviews?repo&file&category` | public review index for the banner (CORS `*`, cached 5 min). |
 | `GET /categories?repo` | repo id and discussion categories, for the configurator. |
+| `GET /protected?repo&category&file` | The caller's own protected review of `file`: `{id, number, url, body, code}`, or 404. |
+| `POST /protected?repo` | `{repo, category, file, title, body, number?, note?}`: creates or updates the caller's protected review. |
 | `GET /healthz` | `ok` |
 
 Nothing is stored. The ticket from `/callback` is signed and ties the code to
 the repository and origin that were checked, so `/token` can't be talked into
 anything else. Tokens are never logged.
+
+### Protected reviews
+
+A protected review is posted by the App, so GitHub doesn't show who wrote
+it. Both `/protected` routes take the reader's token
+(`Authorization: Bearer …`) and answer only origins listed in the repo's
+`.github/peer-review.json`. Put `repo` in the query, so the CORS preflight
+can check the origin.
+
+The service reads the reader's GitHub user id from their token and works out
+a **reviewer id**: `rid = HMAC-SHA256(RID_KEY, "opr-rid:v1:" + repo id + ":" + user id)`.
+The rid goes in the review's hidden metadata. Only the service can compute
+it, it stays the same for one account in one repository, and it differs
+between repositories.
+
+`POST /protected` refuses with:
+
+- 403 `not_allowed`, `account_too_new` or `blocked`, from the repo's policy;
+- 409 `named_review_exists` if the account already has a named review of the file;
+- 501 `protected_unavailable` if `RID_KEY` is not set.
+
+Otherwise it updates the account's protected review of the file (and posts
+the `note`, a short "Review updated" comment), or creates one. It writes
+`"protected": true` and the `rid` into the metadata, and drops any `rid`,
+`protected` or `login` the client sent. The body is limited to 65,536
+characters.
+
+`GET /reviews` counts one review per account: protected reviews by rid, named
+ones by login and, with `RID_KEY`, by rid too, so a named and a protected
+review from one account count once (the latest). It also lists reviews
+labelled `opr-hidden` under `hidden`, flags reviews edited by someone other
+than their author, and returns the repo's policy.
+
+### peer-review.json
+
+```json
+{ "origins": ["https://owner.github.io"],
+  "protected": { "allow": true, "minAccountAgeDays": 180 },
+  "blocked": ["<rid>"] }
+```
+
+| Key | |
+|---|---|
+| `origins` | Pages that may sign in, as scheme, host and port. |
+| `protected.allow` | Accept protected reviews. Off unless `true`. |
+| `protected.minAccountAgeDays` | Minimum GitHub account age for a protected review. Default 90. |
+| `blocked` | Full reviewer ids (optionally `rid:`-prefixed) refused protected reviews. |
+
+The service caches the file for 5 minutes.
 
 ## 1. Create the GitHub App
 
@@ -94,6 +145,7 @@ All from the environment (see `.env.example`):
 | `GITHUB_APP_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From the App's settings page. |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | Path to the App's `.pem` (GitHub's file works as downloaded). Or `GITHUB_APP_PRIVATE_KEY` with the key inline, `\n` for line breaks. |
 | `STATE_KEY` | Optional. Signs sign-in tickets; random at startup if unset. Set it if you run more than one instance. |
+| `RID_KEY` | Optional. Turns on protected reviews. At least 32 characters (`openssl rand -base64 32`). Keep it: a new key gives every protected reviewer a new id, so they could review again and `blocked` stops working. Without it, `/protected` returns 501 and the index reports protected reviews as not allowed. |
 | `PORT` | Optional, default `8080`. |
 
 ## Develop
