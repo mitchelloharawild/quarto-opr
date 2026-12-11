@@ -1986,8 +1986,80 @@
       class: "rv-card-quote",
       title: text,
       onclick: function () { q.classList.toggle("rv-card-quote-open"); },
-    }, [el("span", { class: "rv-card-quote-text" }, [text])]);
+    }, [el("span", { class: "rv-card-quote-text" }, mathNodes(text))]);
+    typesetLater(q);
     return q;
+  }
+
+  // ---- Math in quotes ---------------------------------------------------------
+  // Quotes keep the paper's math as $tex$ / $$tex$$ (as GitHub writes it), and
+  // the widget shows it typeset with whatever the page renders math with.
+  var MATH_RE = /\$\$([\s\S]+?)\$\$|\$(?=\S)([^$\n]*?\S)\$(?!\d)/g;
+
+  function mathSpan(tex, display) {
+    var mj = !window.katex;
+    return el("span", { class: "math " + (display ? "display" : "inline") }, [
+      mj ? (display ? "\\[" + tex + "\\]" : "\\(" + tex + "\\)") : tex,
+    ]);
+  }
+
+  // Text with its $…$ math as Quarto-style math spans, ready to typeset.
+  function mathNodes(text) {
+    var out = [], last = 0, m;
+    text = String(text || "");
+    MATH_RE.lastIndex = 0;
+    while ((m = MATH_RE.exec(text)) !== null) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      out.push(mathSpan(m[1] != null ? m[1] : m[2], m[1] != null));
+      last = MATH_RE.lastIndex;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+
+  // Typesets the math spans in node, once the page's MathJax or KaTeX is ready.
+  function typesetLater(node) {
+    setTimeout(function () {
+      if (!node.querySelector("span.math")) return;
+      var MJ = window.MathJax;
+      if (MJ && MJ.startup && MJ.startup.promise) {
+        MJ.startup.promise.then(function () {
+          if (MJ.typesetPromise) return MJ.typesetPromise([node]);
+        }).catch(function () {});
+      } else if (window.katex) {
+        node.querySelectorAll("span.math").forEach(function (s) {
+          if (s.querySelector(".katex")) return;
+          try {
+            window.katex.render(s.textContent, s, { displayMode: s.classList.contains("display"), throwOnError: false });
+          } catch (e) {}
+        });
+      } else if (document.readyState !== "complete") {
+        // The math library (a deferred script) has not loaded yet.
+        window.addEventListener("load", function () { typesetLater(node); }, { once: true });
+      }
+    }, 0);
+  }
+
+  // The TeX behind a rendered (or not yet rendered) math span of the paper.
+  function mathTex(span, mjItems) {
+    for (var i = 0; i < mjItems.length; i++) {
+      var root = mjItems[i].typesetRoot;
+      if (root && span.contains(root)) return String(mjItems[i].math);
+    }
+    var ann = span.querySelector('annotation[encoding="application/x-tex"]');
+    if (ann) return ann.textContent;
+    if (span.querySelector("mjx-container, .katex")) return null;
+    return span.textContent.trim().replace(/^\\[(\[]([\s\S]*)\\[)\]]$/, "$1");
+  }
+
+  function mathItemsWithin(b) {
+    var MJ = window.MathJax;
+    try {
+      if (MJ && MJ.startup && MJ.startup.document && b.querySelector("mjx-container")) {
+        return MJ.startup.document.getMathItemsWithin(b) || [];
+      }
+    } catch (e) {}
+    return [];
   }
 
   function recPill(rec, small) {
@@ -3132,12 +3204,14 @@
   }
 
   function appendInline(parent, text) {
-    var re = /(`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+    var re = /(\$\$[\s\S]+?\$\$|\$(?=\S)[^$\n]*?\S\$(?!\d)|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|\*[^*]+\*)/g;
     var last = 0, m;
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       var tok = m[0];
-      if (tok[0] === "`") {
+      if (tok[0] === "$") {
+        mathNodes(tok).forEach(function (n) { parent.appendChild(typeof n === "string" ? document.createTextNode(n) : n); });
+      } else if (tok[0] === "`") {
         parent.appendChild(el("code", {}, [tok.slice(1, -1)]));
       } else if (tok[0] === "[") {
         var lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
@@ -3237,6 +3311,7 @@
       appendInline(p, pLines.join(" "));
       box.appendChild(p);
     }
+    typesetLater(box);
   }
 
   // ---- Write Preview ----------------------------------------------------------
@@ -3392,12 +3467,29 @@
 
   function blockText(b) {
     var c = b.cloneNode(true);
+    var mathOrig = b.querySelectorAll("span.math"), mathCopy = c.querySelectorAll("span.math");
+    if (mathOrig.length === mathCopy.length) {
+      var items = mathItemsWithin(b);
+      mathOrig.forEach(function (span, k) {
+        var tex = mathTex(span, items);
+        if (tex == null) return;
+        var d = span.classList.contains("display") ? "$$" : "$";
+        mathCopy[k].replaceWith(d + tex.replace(/\s+/g, " ").trim() + d);
+      });
+    }
     c.querySelectorAll("script, style, button, .anchorjs-link, .rv-badge, .rv-block-pin, .visually-hidden, .sr-only").forEach(function (x) { x.remove(); });
     var s = c.textContent.replace(/\s+/g, " ").trim();
     if (s.length <= QUOTE_LENGTH) return s;
-    var cut = s.slice(0, QUOTE_LENGTH);
+    var limit = QUOTE_LENGTH, m;
+    MATH_RE.lastIndex = 0;
+    while ((m = MATH_RE.exec(s)) !== null && m.index < limit) {
+      // Never cut through a formula: stop before it instead.
+      if (MATH_RE.lastIndex > limit) { limit = m.index; break; }
+    }
+    if (limit < 1) return s.slice(0, MATH_RE.lastIndex) + "…";
+    var cut = s.slice(0, limit);
     var space = cut.lastIndexOf(" ");
-    return (space > QUOTE_LENGTH / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "") + "…";
+    return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "") + "…";
   }
 
   // ---- Existing Review Parsing & Adoption -------------------------------------
