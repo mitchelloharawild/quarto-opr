@@ -1221,6 +1221,38 @@ a.rv-thread-author:hover { color: var(--rv-p-accent); text-decoration: underline
   display: block;
   -webkit-line-clamp: unset;
 }
+.rv-card-quote-figure {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.rv-card-quote-media {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 3px;
+  background: var(--bs-body-bg, #fff);
+  overflow: hidden;
+}
+.rv-card-quote-media > img,
+.rv-card-quote-media > svg {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.rv-card-quote-figure.rv-card-quote-open { flex-direction: column; }
+.rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media {
+  width: 100%;
+  height: auto;
+  max-height: 16rem;
+}
+.rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media > img,
+.rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media > svg { max-height: 16rem; }
 
 .rv-panel textarea.rv-card-input {
   min-height: 4.5rem;

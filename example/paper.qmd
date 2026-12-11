@@ -40,6 +40,12 @@ A note inside a callout, which should be referenceable on its own.
 
 See @tbl-example.
 
+![The opr logo, as a cross-referenced figure with $\alpha$ in its caption.](../assets/logo.svg){#fig-logo width=30%}
+
+See @fig-logo.
+
+![An unnumbered figure.](../assets/logo.svg){width=20%}
+
 ```r
 fit <- lm(y ~ x)
 ```

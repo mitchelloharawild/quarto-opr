@@ -1979,16 +1979,67 @@
     ]);
   }
 
-  // The passage's text, clamped until clicked; null without one.
-  function quoteBlock(text) {
-    if (!text) return null;
+  // The passage's text, clamped until clicked, beside a thumbnail of the
+  // figure when the passage is one; null with neither.
+  function quoteBlock(text, blockId) {
+    var media = figureMedia(blockId && document.getElementById(blockId));
+    if (!text && !media) return null;
     var q = el("blockquote", {
-      class: "rv-card-quote",
-      title: text,
+      class: "rv-card-quote" + (media ? " rv-card-quote-figure" : ""),
+      title: text || null,
       onclick: function () { q.classList.toggle("rv-card-quote-open"); },
-    }, [el("span", { class: "rv-card-quote-text" }, mathNodes(text))]);
+    }, [
+      media && el("span", { class: "rv-card-quote-media", "aria-hidden": "true" }, [media]),
+      text && el("span", { class: "rv-card-quote-text" }, mathNodes(text)),
+    ]);
     typesetLater(q);
     return q;
+  }
+
+  // ---- Figures and tables -----------------------------------------------------
+  // A float's caption: the figure's own <figcaption>, or a table's <caption>.
+  function floatCaption(b) {
+    if (!b) return null;
+    var fig = b.matches("figure") ? b : b.querySelector("figure");
+    var cap = fig && fig.querySelector(":scope > figcaption");
+    if (!cap && fig) cap = fig.querySelector("figcaption");
+    if (!cap) {
+      var t = b.querySelector("table");
+      cap = t && t.querySelector(":scope > caption");
+    }
+    return cap;
+  }
+
+  // Quarto's number at the start of a caption, as it writes it ("Figure 1",
+  // "Table 2.3", in the paper's language): a word and a number joined by a
+  // non-breaking space.
+  var FLOAT_NUMBER_RE = /^\s*([^\u00a0\n:]{1,40}\u00a0[^\s:]*[^\s:.])\s*[:.\u2014\u2013-]?\s*/;
+
+  // Numbered figures and tables are labelled as the paper numbers them.
+  function labelFloats() {
+    paperBlocks().forEach(function (b) {
+      var cap = floatCaption(b);
+      var m = cap && FLOAT_NUMBER_RE.exec(cap.textContent);
+      if (m) b.setAttribute("data-rv-label", m[1].replace(/\u00a0/g, " "));
+    });
+  }
+
+  // A small copy of a figure's image or drawing, for its quote; null if the
+  // block is not a figure or shows something that cannot be copied.
+  function figureMedia(b) {
+    if (!b || !b.querySelector("figure")) return null;
+    var found = Array.prototype.filter.call(b.querySelectorAll("figure img, figure svg"), function (n) {
+      return !n.closest("figcaption, mjx-container, .html-widget, .js-plotly-plot") && !n.parentNode.closest("svg");
+    })[0];
+    if (!found) return null;
+    var copy = found.cloneNode(true);
+    copy.removeAttribute("id");
+    copy.removeAttribute("style");
+    copy.removeAttribute("width");
+    copy.removeAttribute("height");
+    copy.removeAttribute("loading");
+    copy.setAttribute("alt", "");
+    return copy;
   }
 
   // ---- Math in quotes ---------------------------------------------------------
@@ -2298,7 +2349,7 @@
         r.comments.forEach(function (c) {
           var noteBody = el("div", { class: "rv-note-body markdown-body" });
           renderMarkdown(noteBody, c.body);
-          var note = el("div", { class: "rv-review-note", "data-rv-block-id": c.blockId }, [passageJump(c), quoteBlock(c.quote), noteBody]);
+          var note = el("div", { class: "rv-review-note", "data-rv-block-id": c.blockId }, [passageJump(c), quoteBlock(c.quote, c.blockId), noteBody]);
           highlightOnHover(note, c.blockId);
           notesList.appendChild(note);
         });
@@ -2382,7 +2433,7 @@
 
     var card = el("article", { class: "rv-card rv-thread-card", "data-rv-block-id": g.blockId }, [
       el("div", { class: "rv-card-head" }, [passageJump(g), countLabel]),
-      quoteBlock(g.quote),
+      quoteBlock(g.quote, g.blockId),
       itemsList,
     ]);
     highlightOnHover(card, g.blockId);
@@ -3005,7 +3056,7 @@
       "data-rv-block-id": c.blockId,
     }, [
       el("div", { class: "rv-card-head" }, [passageJump(c), removeBtn]),
-      quoteBlock(c.quote),
+      quoteBlock(c.quote, c.blockId),
       ta,
     ]);
 
@@ -3465,7 +3516,25 @@
     if (hoveredCard) hoveredCard.classList.add("rv-card-hover");
   });
 
+  // What a comment quotes: a figure's or table's caption (its number is the
+  // label), else the passage's text.
   function blockText(b) {
+    var cap = floatCaption(b);
+    if (cap) {
+      var m = FLOAT_NUMBER_RE.exec(cap.textContent);
+      var capText = nodeText(cap);
+      if (m) {
+        // The caption without its number: "Figure 1: Growth" quotes "Growth".
+        var n = m[1].replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+        if (capText.indexOf(n) === 0) capText = capText.slice(n.length).replace(/^\s*[:.\u2014\u2013-]?\s*/, "");
+      }
+      return shorten(capText);
+    }
+    return shorten(nodeText(b));
+  }
+
+  // A node's text, with its maths as $tex$.
+  function nodeText(b) {
     var c = b.cloneNode(true);
     var mathOrig = b.querySelectorAll("span.math"), mathCopy = c.querySelectorAll("span.math");
     if (mathOrig.length === mathCopy.length) {
@@ -3478,7 +3547,11 @@
       });
     }
     c.querySelectorAll("script, style, button, .anchorjs-link, .rv-badge, .rv-block-pin, .visually-hidden, .sr-only").forEach(function (x) { x.remove(); });
-    var s = c.textContent.replace(/\s+/g, " ").trim();
+    return c.textContent.replace(/\s+/g, " ").trim();
+  }
+
+  // Text cut to QUOTE_LENGTH at a word, never through a formula.
+  function shorten(s) {
     if (s.length <= QUOTE_LENGTH) return s;
     var limit = QUOTE_LENGTH, m;
     MATH_RE.lastIndex = 0;
@@ -3917,6 +3990,7 @@
     for (var i = 0; i < links.length; i++) {
       config[links[i].getAttribute("data-opr-link")] = links[i].getAttribute("href");
     }
+    labelFloats();
     S = {};
     for (var k in STRINGS) S[k] = STRINGS[k];
     for (k in config.strings || {}) S[k] = config.strings[k];

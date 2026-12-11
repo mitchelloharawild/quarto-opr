@@ -480,7 +480,9 @@ local function banner(c)
 end
 
 -- Referenceable blocks: `rv-block`, an id from a hash of the block's text, and
--- a label "<Section> · para <n>" for references inserted into reviews.
+-- a label "<Section> · para <n>" for references inserted into reviews. Figures
+-- and tables are "<Section> · figure <n>" / "· table <n>", numbered apart from
+-- the paragraphs; review.js puts Quarto's own number ("Figure 1") in its place.
 local WRAP = {
   Para = true, Plain = true, BulletList = true, OrderedList = true, DefinitionList = true,
   BlockQuote = true, CodeBlock = true, LineBlock = true, Table = true, Figure = true,
@@ -491,7 +493,7 @@ local function is_xref(id)
 end
 
 local function tag_blocks(blocks)
-  local seen, section, n = {}, "Introduction", 0
+  local seen, section, n, floats = {}, "Introduction", 0, {}
   local function id_for(text)
     local base = "rv-" .. pandoc.utils.sha1(text):sub(1, 6)
     local id, k = base, 1
@@ -502,22 +504,41 @@ local function tag_blocks(blocks)
     seen[id] = true
     return id
   end
-  local function label()
+  local function label(kind)
+    if kind then
+      floats[kind] = (floats[kind] or 0) + 1
+      return section .. " · " .. kind .. " " .. floats[kind]
+    end
     n = n + 1
     return section .. " · para " .. n
+  end
+  local function float_kind(b)
+    local id = b.identifier or ""
+    if (b.attributes or {})["__quarto_custom_type"] == "FloatRefTarget" then
+      -- Quarto's float: its type (Figure, Table, ...) is in its custom data,
+      -- read with an internal API, so failing that it is taken as a figure.
+      local ok, f = pcall(function() return quarto._quarto.ast.resolve_custom_data(b) end)
+      local t = ok and f and f.type
+      if t == "Table" then return "table" end
+      id = ok and f and f.identifier or id
+      if t or not id:match("^tbl%-") then return "figure" end
+    end
+    if b.t == "Table" or id:match("^tbl%-") then return "table" end
+    if b.t == "Figure" or id:match("^fig%-") then return "figure" end
+    return nil
   end
   local function walk(list)
     local out = pandoc.Blocks({})
     for _, b in ipairs(list) do
       if b.t == "Header" then
-        section, n = str(b.content), 0
+        section, n, floats = str(b.content), 0, {}
         local attr = pandoc.Attr(id_for("h:" .. section), { "rv-block", "rv-heading" }, { ["data-rv-label"] = section })
         b.content = pandoc.Inlines({ pandoc.Span(b.content, attr) })
         out:insert(b)
       elseif b.t == "Div" and b.attributes["__quarto_custom"] then
         -- Quarto's own nodes (floats, callouts, ...): referenced whole, inside a
         -- wrapper, so their internal structure is left as Quarto expects it.
-        local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label() })
+        local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label(float_kind(b)) })
         out:insert(pandoc.Div({ b }, attr))
       elseif b.t == "Div" and not is_xref(b.identifier) then
         b.content = walk(b.content)
@@ -525,10 +546,10 @@ local function tag_blocks(blocks)
       elseif b.t == "Div" or ((b.t == "Table" or b.t == "Figure") and b.identifier ~= "") then
         -- Keep the element's own id so cross-references still resolve.
         b.classes:insert("rv-block")
-        b.attributes["data-rv-label"] = label()
+        b.attributes["data-rv-label"] = label(float_kind(b))
         out:insert(b)
-      elseif WRAP[b.t] and str(b) ~= "" then
-        local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label() })
+      elseif WRAP[b.t] and (str(b) ~= "" or b.t == "Figure") then
+        local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label(float_kind(b)) })
         out:insert(pandoc.Div({ b }, attr))
       else
         out:insert(b)
