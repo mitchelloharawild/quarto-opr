@@ -52,8 +52,8 @@ Instead it shows the evidence a reader needs to judge it:
   screen. Reviews of earlier versions stay visible, in grey.
 - **Reviewers are named.** Each review is posted under the reviewer's GitHub
   account, with their competing interests. You can let reviewers
-  [protect their identity](#protected-identity), but each GitHub account
-  still gets one review per paper.
+  [protect their identity](#protected-identity) behind a pseudonym, but each
+  GitHub account still gets one review per paper.
 - **Several scales, no score.** Reviewers assess the paper on a few
   independent [scales](#assessment-scales). Every reviewer's answer is shown;
   nothing is averaged.
@@ -230,14 +230,16 @@ which only links to GitHub. Remove the label to unhide. Changes take up to 5
 minutes to show.
 
 To stop someone reviewing again, block a named reviewer on GitHub. For a
-protected reviewer, add their reviewer id to `blocked` (below). The id is the
+pseudonymous reviewer, add their reviewer id to `blocked` (below). The id is the
 `rid` in the hidden metadata at the top of their discussion (edit the
 discussion to see it).
 
 ## Protected identity
 
 Reviewers can be offered **"Protect my identity"**. Their review is then
-posted by the Open Peer Review app and shown as "Protected reviewer · a3f9c2".
+posted by the Open Peer Review app under a pseudonym, shown as
+"Pseudonymous reviewer · a3f9c2". The configuration keys keep the name
+`protected`.
 Turn it on in `.github/peer-review.json`:
 
 ```json
@@ -253,12 +255,12 @@ Turn it on in `.github/peer-review.json`:
 | `blocked` | `[]` | Full 64-character reviewer ids refused on this repository. |
 
 - The reviewer still signs in with GitHub. Each account gets one review per
-  paper, protected or named.
-- Reviewer ids differ between repositories, so protected reviews can't be
+  paper, pseudonymous or named.
+- Reviewer ids differ between repositories, so pseudonymous reviews can't be
   linked across projects.
-- It is protected, not anonymous: whoever runs the service could find out who
-  wrote a review.
-- A protected review can only be edited from the paper's page. Reviews edited
+- It is pseudonymous, not anonymous: whoever runs the service could find out
+  who wrote a review.
+- A pseudonymous review can only be edited from the paper's page. Reviews edited
   by anyone other than their author are flagged.
 
 ## Changing the wording
@@ -302,7 +304,7 @@ The extension runs in the reader's browser and talks to the GitHub API. A
 small stateless service (`service:`) does what a static site can't, using the
 Open Peer Review GitHub App: completing sign-in (only for origins listed in
 `peer-review.json`, with a token limited to that repository), serving the
-review index the banner reads, and posting protected reviews. To host your
+review index the banner reads, and posting pseudonymous reviews. To host your
 own, see [`server/README.md`](server/README.md) and set `service:` and
 `client-id:`.
 

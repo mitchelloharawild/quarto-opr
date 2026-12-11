@@ -31,7 +31,7 @@
     ledeMixed: "This version has been reviewed by {current}, and a previous version by {earlier}.||This version has been reviewed by {current}, and previous versions by {earlier}.",
     ledeStale: "A previous version was reviewed by {names}.||Previous versions were reviewed by {names}.",
     versionEarlier: "an earlier version",
-    protectedInText: "a protected reviewer",
+    protectedInText: "a pseudonymous reviewer",
     and: "and",
     andOthers: "{n} other||{n} others",
     writeFirstReview: "Write the first review",
@@ -48,7 +48,7 @@
     detailsNoVersionEarlier: "Version not recorded, so not this version",
     noCoi: "No competing interests",
     disclosure: "Open identities · reviews are public · managed by the authors, with no independent editor",
-    disclosureProtected: " · protected reviews allowed",
+    disclosureProtected: " · pseudonymous reviews allowed",
     exitReview: "Exit review",
     readReviews: "Read the reviews",
     hideReviews: "Hide reviews",
@@ -171,22 +171,22 @@
     errNone: "none",
     errGone: "Your earlier review #{n} was not found on GitHub. Submit again to post a new one.",
     errFailed: "Your review could not be posted: {message}",
-    protectedName: "Protected reviewer · {code}",
-    protectedAvatar: "Protected reviewer",
+    protectedName: "Pseudonymous reviewer · {code}",
+    protectedAvatar: "Pseudonymous reviewer",
     protectedCheck: "Protect my identity",
-    protectedHow: "Your review is posted by the review app, not under your GitHub account.",
+    protectedHow: "Your review is posted by the review app under a pseudonym, not under your GitHub account.",
     protectedVerified: "Your GitHub account is checked, but not shown.",
     protectedAge: "Your account must be at least {days} days old.",
-    protectedOnePerPaper: "You still get one review of this paper, protected or not.",
+    protectedOnePerPaper: "You still get one review of this paper, pseudonymous or not.",
     protectedOperator: "Whoever runs the review service could find out who you are.",
     protectedEditHere: "You can only edit it from this page, not on GitHub.",
     protectedFixed: "Your review is already posted, so this can't be changed.",
     submitNoteProtected: "Posted publicly in {repo} by the review app, without your name. Draft saved in this browser.",
-    errProtNotAllowed: "This paper does not accept protected reviews. Untick “Protect my identity” to post under your GitHub account.",
-    errProtTooNew: "Your GitHub account is too new for a protected review: it must be at least {days} days old.",
-    errProtBlocked: "The authors have blocked protected reviews from your account on this paper.",
+    errProtNotAllowed: "This paper does not accept pseudonymous reviews. Untick “Protect my identity” to post under your GitHub account.",
+    errProtTooNew: "Your GitHub account is too new for a pseudonymous review: it must be at least {days} days old.",
+    errProtBlocked: "The authors have blocked pseudonymous reviews from your account on this paper.",
     errProtNamed: "You already have a review of this paper under your GitHub account. Each account gets one review: edit that one instead.",
-    errProtUnavailable: "The review service does not offer protected reviews.",
+    errProtUnavailable: "The review service does not offer pseudonymous reviews.",
     errOwnPaper: "You can write to {repo}, so you count as one of this paper's authors. Authors can't review their own paper.",
     editedByOther: "Edited by someone other than the reviewer",
     hiddenBanner: "{n} review hidden by the authors: {reason}||{n} reviews hidden by the authors: {reason}",
@@ -3752,7 +3752,7 @@
     var p = paper();
     var version = p.version ? " (v" + String(p.version).replace(/^v/i, "") + ")" : "";
     // A protected review's title must not name the reviewer.
-    return (login ? "Review by @" + login : "Protected review") + ": " + paperTitle() + version;
+    return (login ? "Review by @" + login : "Pseudonymous review") + ": " + paperTitle() + version;
   }
 
   function cell(s) { return String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>"); }
