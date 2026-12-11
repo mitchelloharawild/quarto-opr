@@ -1690,7 +1690,7 @@
   function applySectionFilter(cards, activeSec, scopeBar, aboveBtn, belowBtn, emptyInSec) {
     var total = cards.length;
     if (!total) {
-      if (scopeBar) scopeBar.hidden = true;
+      scopeBar.hidden = true;
       if (aboveBtn) aboveBtn.hidden = true;
       if (belowBtn) belowBtn.hidden = true;
       if (emptyInSec) emptyInSec.hidden = true;
@@ -1723,14 +1723,12 @@
       }
     }
 
-    if (scopeBar) {
-      scopeBar.hidden = false;
-      scopeBar.btnSection.setAttribute("aria-pressed", sectionOnly ? "true" : "false");
-      scopeBar.btnAll.setAttribute("aria-pressed", sectionOnly ? "false" : "true");
-      setText(scopeBar.countEl, sectionOnly
-        ? fill(S.scopeShowing, { section: activeSec.title, visible: visible, total: total })
-        : fill(S.scopeShowingAll, { total: total }));
-    }
+    scopeBar.hidden = false;
+    scopeBar.btnSection.setAttribute("aria-pressed", sectionOnly ? "true" : "false");
+    scopeBar.btnAll.setAttribute("aria-pressed", sectionOnly ? "false" : "true");
+    setText(scopeBar.countEl, sectionOnly
+      ? fill(S.scopeShowing, { section: activeSec.title, visible: visible, total: total })
+      : fill(S.scopeShowingAll, { total: total }));
     if (aboveBtn) {
       aboveBtn.hidden = !sectionOnly || !aboveIds.length;
       if (aboveIds.length) {
@@ -1751,28 +1749,34 @@
     }
   }
 
+  // The "This section / All" filter for the cards matching `selector` in `list`:
+  // a scope bar, and with `cues` jump buttons to the nearest hidden cards above
+  // and below and a message when the section has none. `nodes(before)` lays out
+  // the filter around the list, with `before` between the top cue and the list.
+  function sectionFilter(list, selector, cues) {
+    var bar = buildScopeBar();
+    var above = cues ? buildJumpCue("above") : null;
+    var below = cues ? buildJumpCue("below") : null;
+    var empty = cues ? buildInViewEmpty() : null;
+    return {
+      nodes: function (before) { return [bar, above].concat(before || [], [empty, list, below]); },
+      apply: function (sec) { applySectionFilter(list.querySelectorAll(selector), sec, bar, above, below, empty); },
+    };
+  }
+
   function syncSectionVisibility() {
     sectionRaf = 0;
     if (!isSidebarOpen()) return;
     var activeSec = getActiveSection();
     if (isWrite() && form) {
-      var writeCards = form.cards.querySelectorAll(".rv-card[data-rv-block-id]");
-      applySectionFilter(writeCards, activeSec, form.scopeBar, form.aboveCue, form.belowCue, form.inViewEmpty);
+      form.scope.apply(activeSec);
     } else if (isView() && viewUI) {
-      var threadCards = viewUI.passagesCards
-        ? viewUI.passagesCards.querySelectorAll(".rv-thread-card[data-rv-block-id]")
-        : [];
-      applySectionFilter(threadCards, activeSec, viewUI.passagesScopeBar, viewUI.passagesAbove, viewUI.passagesBelow, viewUI.passagesInViewEmpty);
-
-      // In All reviews tab, also sync each reviewer's inline passage notes to the current section.
-      var allNotes = viewUI.allPane.querySelectorAll(".rv-review-note[data-rv-block-id]");
-      if (viewUI.allScopeBar) {
-        applySectionFilter(allNotes, activeSec, viewUI.allScopeBar, null, null, null);
-        viewUI.allPane.querySelectorAll(".rv-review-notes").forEach(function (group) {
-          var anyVisible = Array.prototype.some.call(group.querySelectorAll(".rv-review-note"), function (n) { return !n.hidden; });
-          group.hidden = !anyVisible;
-        });
-      }
+      viewUI.passagesScope.apply(activeSec);
+      // In All reviews, each reviewer's passage notes follow the current section too.
+      viewUI.allScope.apply(activeSec);
+      viewUI.allList.querySelectorAll(".rv-review-notes").forEach(function (group) {
+        group.hidden = !group.querySelector(".rv-review-note:not([hidden])");
+      });
     }
   }
 
@@ -2069,27 +2073,15 @@
     v.nav = el("div", { class: "rv-panel-nav" }, [tabs]);
     v.filterBar = el("div", { class: "rv-filter-bar", hidden: "" });
 
-    v.allScopeBar = buildScopeBar();
     v.allList = el("div", { class: "rv-all-list-host" });
-    v.allPane = el("div", { id: allId, role: "tabpanel", class: "rv-view", "aria-labelledby": v.tabAll.id }, [
-      v.allScopeBar,
-      v.allList,
-    ]);
+    v.allScope = sectionFilter(v.allList, ".rv-review-note[data-rv-block-id]", false);
+    v.allPane = el("div", { id: allId, role: "tabpanel", class: "rv-view", "aria-labelledby": v.tabAll.id }, v.allScope.nodes());
 
-    v.passagesScopeBar = buildScopeBar();
-    v.passagesAbove = buildJumpCue("above");
     v.passagesCards = el("div", { class: "rv-cards" });
-    v.passagesInViewEmpty = buildInViewEmpty();
-    v.passagesBelow = buildJumpCue("below");
+    v.passagesScope = sectionFilter(v.passagesCards, ".rv-thread-card[data-rv-block-id]", true);
     v.passagesEmpty = el("div", { class: "rv-passages-empty-host" });
-    v.passagesPane = el("div", { id: passId, role: "tabpanel", class: "rv-view", "aria-labelledby": v.tabPassages.id, hidden: "" }, [
-      v.passagesScopeBar,
-      v.passagesAbove,
-      v.passagesEmpty,
-      v.passagesInViewEmpty,
-      v.passagesCards,
-      v.passagesBelow,
-    ]);
+    v.passagesPane = el("div", { id: passId, role: "tabpanel", class: "rv-view", "aria-labelledby": v.tabPassages.id, hidden: "" },
+      v.passagesScope.nodes([v.passagesEmpty]));
 
     v.body = el("div", { class: "rv-panel-body" }, [
       v.allPane,
@@ -2540,18 +2532,15 @@
     });
 
     // View 1: Per-paragraph comment cards (scoped to current section by default)
-    f.scopeBar = buildScopeBar();
-    f.aboveCue = buildJumpCue("above");
     f.undoBar = el("div", { class: "rv-undo", role: "status", hidden: "" });
     f.emptyState = emptyState(ICON_COMMENT, S.commentsEmptyTitle, S.commentsEmptyBody,
       S.commentsEmptyAction, function () { showView("summary"); form.rec.focus(); });
-    f.inViewEmpty = buildInViewEmpty();
     f.cards = el("div", { class: "rv-cards" });
-    f.belowCue = buildJumpCue("below");
+    f.scope = sectionFilter(f.cards, ".rv-card[data-rv-block-id]", true);
     f.commentsPanel = el("div", {
       id: commentsPaneId, role: "tabpanel", class: "rv-view",
       "aria-labelledby": f.tabComments.id,
-    }, [f.scopeBar, f.aboveCue, f.undoBar, f.emptyState, f.inViewEmpty, f.cards, f.belowCue]);
+    }, f.scope.nodes([f.undoBar, f.emptyState]));
 
     // View 2: Overall summary, recommendation & competing interests
     var recId = id("rec");
