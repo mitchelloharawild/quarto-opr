@@ -483,9 +483,11 @@ end
 -- a label "<Section> · para <n>" for references inserted into reviews. Figures
 -- and tables are "<Section> · figure <n>" / "· table <n>", numbered apart from
 -- the paragraphs; review.js puts Quarto's own number ("Figure 1") in its place.
+-- Code is "· code <n>" (a cell's printed output "· output <n>"); it and
+-- listings are marked `rv-code` so review.js quotes them as code.
 local WRAP = {
   Para = true, Plain = true, BulletList = true, OrderedList = true, DefinitionList = true,
-  BlockQuote = true, CodeBlock = true, LineBlock = true, Table = true, Figure = true,
+  BlockQuote = true, LineBlock = true, Table = true, Figure = true,
 }
 -- Cross-referenced divs (figures, tables, theorems...) are referenced whole.
 local function is_xref(id)
@@ -520,14 +522,16 @@ local function tag_blocks(blocks)
       local ok, f = pcall(function() return quarto._quarto.ast.resolve_custom_data(b) end)
       local t = ok and f and f.type
       if t == "Table" then return "table" end
+      if t == "Listing" then return "listing" end
       id = ok and f and f.identifier or id
-      if t or not id:match("^tbl%-") then return "figure" end
+      if t or not (id:match("^tbl%-") or id:match("^lst%-")) then return "figure" end
     end
+    if id:match("^lst%-") then return "listing" end
     if b.t == "Table" or id:match("^tbl%-") then return "table" end
     if b.t == "Figure" or id:match("^fig%-") then return "figure" end
     return nil
   end
-  local function walk(list)
+  local function walk(list, output)
     local out = pandoc.Blocks({})
     for _, b in ipairs(list) do
       if b.t == "Header" then
@@ -538,16 +542,30 @@ local function tag_blocks(blocks)
       elseif b.t == "Div" and b.attributes["__quarto_custom"] then
         -- Quarto's own nodes (floats, callouts, ...): referenced whole, inside a
         -- wrapper, so their internal structure is left as Quarto expects it.
-        local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label(float_kind(b)) })
+        local kind = float_kind(b)
+        local attr = pandoc.Attr(id_for(str(b)), { "rv-block", kind == "listing" and "rv-code" or nil },
+          { ["data-rv-label"] = label(kind) })
         out:insert(pandoc.Div({ b }, attr))
       elseif b.t == "Div" and not is_xref(b.identifier) then
-        b.content = walk(b.content)
+        -- A computational cell's printed output is in a `cell-output` div.
+        local out_div = output
+        for _, cl in ipairs(b.classes) do
+          if cl:match("^cell%-output") then out_div = true end
+        end
+        b.content = walk(b.content, out_div)
         out:insert(b)
       elseif b.t == "Div" or ((b.t == "Table" or b.t == "Figure") and b.identifier ~= "") then
         -- Keep the element's own id so cross-references still resolve.
+        local kind = float_kind(b)
         b.classes:insert("rv-block")
-        b.attributes["data-rv-label"] = label(float_kind(b))
+        if kind == "listing" then b.classes:insert("rv-code") end
+        b.attributes["data-rv-label"] = label(kind)
         out:insert(b)
+      elseif b.t == "CodeBlock" and b.text:match("%S") then
+        -- (stringify gives a code block no text, so it is matched before WRAP)
+        local attr = pandoc.Attr(id_for("code:" .. b.text), { "rv-block", "rv-code" },
+          { ["data-rv-label"] = label(output and "output" or "code") })
+        out:insert(pandoc.Div({ b }, attr))
       elseif WRAP[b.t] and (str(b) ~= "" or b.t == "Figure") then
         local attr = pandoc.Attr(id_for(str(b)), { "rv-block" }, { ["data-rv-label"] = label(float_kind(b)) })
         out:insert(pandoc.Div({ b }, attr))

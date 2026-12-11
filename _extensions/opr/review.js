@@ -1982,6 +1982,16 @@
   // The passage's text, clamped until clicked, beside a thumbnail of the
   // figure when the passage is one; null with neither.
   function quoteBlock(text, blockId) {
+    var code = parseCodeQuote(text);
+    if (code) {
+      // Code: as it is set in the paper, line breaks and all.
+      var cq = el("blockquote", {
+        class: "rv-card-quote rv-card-quote-code",
+        title: code.code,
+        onclick: function () { cq.classList.toggle("rv-card-quote-open"); },
+      }, [el("pre", {}, [el("code", {}, [code.code])])]);
+      return cq;
+    }
     var media = figureMedia(blockId && document.getElementById(blockId));
     if (!text && !media) return null;
     var q = el("blockquote", {
@@ -3232,7 +3242,10 @@
         var link = "[¶ " + labelEsc + "](" + paperUrl() + "#" + c.blockId + ")";
         lines.push("<!-- quarto-opr:comment " + meta + " -->");
         lines.push("> " + link);
-        if (c.quote) {
+        if (parseCodeQuote(c.quote)) {
+          // Code keeps its indentation and blank lines.
+          c.quote.split(/\r?\n/).forEach(function (ql) { lines.push(ql ? "> " + ql : ">"); });
+        } else if (c.quote) {
           c.quote.split(/\r?\n/).forEach(function (ql) {
             if (ql.trim()) lines.push("> " + ql.trim());
           });
@@ -3320,11 +3333,21 @@
           qLines.push(lines[i].replace(/^>\s?/, ""));
           i++;
         }
-        qLines.forEach(function (ql) {
-          var p = document.createElement("p");
-          appendInline(p, ql);
-          bq.appendChild(p);
-        });
+        // Each line a paragraph (GitHub breaks lines in comments), but a fenced
+        // block (quoted code) as code.
+        for (var q = 0; q < qLines.length; q++) {
+          var fm = /^(`{3,})/.exec(qLines[q].trim());
+          if (fm) {
+            var qCode = [];
+            for (q++; q < qLines.length && qLines[q].trim() !== fm[1]; q++) qCode.push(qLines[q]);
+            bq.appendChild(el("pre", {}, [el("code", {}, [qCode.join("\n")])]));
+            continue;
+          }
+          if (!qLines[q].trim()) continue;
+          var qp = document.createElement("p");
+          appendInline(qp, qLines[q]);
+          bq.appendChild(qp);
+        }
         box.appendChild(bq);
         continue;
       }
@@ -3519,6 +3542,7 @@
   // What a comment quotes: a figure's or table's caption (its number is the
   // label), else the passage's text.
   function blockText(b) {
+    if (b.classList.contains("rv-code")) return codeQuote(b);
     var cap = floatCaption(b);
     if (cap) {
       var m = FLOAT_NUMBER_RE.exec(cap.textContent);
@@ -3565,6 +3589,34 @@
     return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "") + "…";
   }
 
+  // ---- Code in quotes ---------------------------------------------------------
+  // A code block is quoted as a fenced block (```r ... ```), its first
+  // CODE_LINES lines, so the review on GitHub shows it as code too.
+  var CODE_LINES = 12;
+
+  function codeQuote(b) {
+    var pre = b.querySelector("pre");
+    if (!pre) return shorten(nodeText(b));
+    var code = (pre.querySelector("code") || pre).textContent.replace(/\s+$/, "");
+    var lines = code.split(/\r?\n/);
+    if (lines.length > CODE_LINES) lines = lines.slice(0, CODE_LINES).concat(["…"]);
+    lines = lines.map(function (l) { return l.length > QUOTE_LENGTH ? l.slice(0, QUOTE_LENGTH) + "…" : l; });
+    code = lines.join("\n");
+    // Pandoc puts the language as a class beside sourceCode.
+    var lang = Array.prototype.filter.call(pre.classList, function (c) {
+      return !/^(sourceCode|code-with-copy|cell-code|number-lines|code-overflow-\w+)$/.test(c);
+    })[0] || "";
+    var longest = Math.max.apply(null, (code.match(/`+/g) || [""]).map(function (t) { return t.length; }));
+    var fence = new Array(Math.max(3, longest + 1) + 1).join("`");
+    return fence + lang + "\n" + code + "\n" + fence;
+  }
+
+  // { lang, code } of a quote that is a fenced code block, else null.
+  function parseCodeQuote(text) {
+    var m = /^(`{3,})([\w.+#-]*)\n([\s\S]*)\n\1$/.exec(String(text || ""));
+    return m ? { lang: m[2], code: m[3] } : null;
+  }
+
   // ---- Existing Review Parsing & Adoption -------------------------------------
   var QUERY_SEARCH = "query($q:String!){search(type:DISCUSSION,query:$q,first:20){nodes{... on Discussion{id number url body updatedAt author{login} category{name slug}}}}}";
 
@@ -3600,7 +3652,8 @@
         qLines.push(chunkLines[lineIdx].replace(/^>\s?/, ""));
         lineIdx++;
       }
-      var quote = qLines.slice(1).join(" ").trim();
+      var asCode = qLines.slice(1).join("\n").replace(/\s+$/, "");
+      var quote = parseCodeQuote(asCode) ? asCode : qLines.slice(1).join(" ").trim();
       if (!quote) {
         var domBlock = document.getElementById(info.blockId);
         if (domBlock) quote = blockText(domBlock);

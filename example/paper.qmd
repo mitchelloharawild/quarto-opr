@@ -48,6 +48,9 @@ See @fig-logo.
 
 ```r
 fit <- lm(y ~ x)
+for (i in 1:3) {
+  print(coef(fit)[i])
+}
 ```
 
 ## Discussion

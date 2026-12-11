@@ -1221,6 +1221,23 @@ a.rv-thread-author:hover { color: var(--rv-p-accent); text-decoration: underline
   display: block;
   -webkit-line-clamp: unset;
 }
+.rv-card-quote-code > pre {
+  margin: 0;
+  max-height: 3.2em;
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: pre;
+}
+.rv-card-quote-code.rv-card-quote-open > pre {
+  max-height: 20rem;
+  overflow: auto;
+}
+
 .rv-card-quote-figure {
   display: flex;
   align-items: flex-start;
