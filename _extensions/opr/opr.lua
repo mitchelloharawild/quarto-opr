@@ -570,6 +570,17 @@ return {
       -- "</" is escaped so the JSON cannot close its script element.
       local json = quarto.json.encode(c):gsub("</", "<\\/")
       quarto.doc.include_text("in-header", '<script type="application/json" id="opr-config">' .. json .. "</script>")
+      -- The links are written again as <a> elements, which review.js prefers.
+      -- In a website or book, Quarto rewrites the path of every <a> (as it
+      -- does in a navbar: conduct.qmd becomes conduct.html), but not a path
+      -- inside the JSON above.
+      local links = {}
+      for _, k in ipairs({ "conduct", "guide" }) do
+        if c[k] then links[#links + 1] = '<a data-opr-link="' .. k .. '" href="' .. esc(c[k]) .. '"></a>' end
+      end
+      if #links > 0 then
+        quarto.doc.include_text("after-body", '<div id="opr-links" hidden>' .. table.concat(links) .. "</div>")
+      end
       doc.blocks = tag_blocks(doc.blocks)
       place(doc.blocks, banner(c))
       return doc

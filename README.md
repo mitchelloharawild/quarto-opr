@@ -115,6 +115,12 @@ A custom `category` must already exist under the repository's Discussions tab
 and let anyone start a discussion, so don't use an *Announcements*-type
 category.
 
+`conduct` and `guide` take a URL or a path relative to the paper. In a
+website or book project, give the source file just as you would in a navbar
+(`conduct: conduct.qmd` or `CODE_OF_CONDUCT.md`): Quarto renders it and the
+link goes to the rendered page. A single document rendered on its own does
+not render other files or rewrite links, so use a URL there.
+
 ## Published version
 
 If the paper was also accepted by a journal, give the DOI of the published

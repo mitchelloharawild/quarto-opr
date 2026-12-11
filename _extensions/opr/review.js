@@ -3818,6 +3818,13 @@
       return;
     }
     if (!config || !config.repo) return;
+    // opr.lua also writes these links as <a> elements, whose paths Quarto has
+    // rewritten in a project (conduct.qmd -> conduct.html). The JSON has the
+    // path as written, so the element wins.
+    var links = document.querySelectorAll("#opr-links a[data-opr-link]");
+    for (var i = 0; i < links.length; i++) {
+      config[links[i].getAttribute("data-opr-link")] = links[i].getAttribute("href");
+    }
     S = {};
     for (var k in STRINGS) S[k] = STRINGS[k];
     for (k in config.strings || {}) S[k] = config.strings[k];
