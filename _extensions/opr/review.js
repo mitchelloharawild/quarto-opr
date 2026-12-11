@@ -624,7 +624,7 @@
       replies: Number(r.replies) || 0,
       hasBody: hasBody,
       summary: parsed.text || "",
-      comments: sortCommentsByDocument(parsed.comments),
+      comments: sortByDocument(parsed.comments),
     };
   }
 
@@ -1407,22 +1407,31 @@
   // ---- Document Block Ordering & Highlighting ---------------------------------
   var BLOCKS = ".rv-block[id][data-rv-label]";
 
-  function blockOrderMap() {
-    var map = {};
-    var idx = 0;
-    document.querySelectorAll(BLOCKS).forEach(function (b) {
-      if (!b.closest(".rv-panel, .rv-banner")) map[b.id] = idx++;
+  // The paper's referenceable blocks in document order, not copies in the panel or banner.
+  function paperBlocks() {
+    return Array.prototype.filter.call(document.querySelectorAll(BLOCKS), function (b) {
+      return !b.closest(".rv-panel, .rv-banner");
     });
-    return map;
   }
 
-  function sortCommentsByDocument(list) {
-    var order = blockOrderMap();
-    return list.slice().sort(function (a, b) {
-      var ia = a.blockId in order ? order[a.blockId] : 1e9;
-      var ib = b.blockId in order ? order[b.blockId] : 1e9;
-      return ia - ib;
-    });
+  // Items with a blockId, sorted by where that block is in the paper; unknown blocks last.
+  function sortByDocument(list) {
+    var order = {};
+    paperBlocks().forEach(function (b, i) { order[b.id] = i; });
+    var at = function (x) { return x.blockId in order ? order[x.blockId] : 1e9; };
+    return list.slice().sort(function (a, b) { return at(a) - at(b); });
+  }
+
+  function scrollToNode(node, block) {
+    node.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: block });
+  }
+
+  // Replays a one-off CSS animation class on a node.
+  function pulse(node, cls, ms) {
+    node.classList.remove(cls);
+    void node.offsetWidth;
+    node.classList.add(cls);
+    setTimeout(function () { node.classList.remove(cls); }, ms);
   }
 
   var activeBlockId = null;
@@ -1442,16 +1451,12 @@
   function jumpToBlock(blockId) {
     var target = document.getElementById(blockId);
     if (!target) return;
-    target.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
-    target.classList.remove("rv-ref-pulse");
-    void target.offsetWidth;
-    target.classList.add("rv-ref-pulse");
-    setTimeout(function () { target.classList.remove("rv-ref-pulse"); }, 1100);
+    scrollToNode(target, "center");
+    pulse(target, "rv-ref-pulse", 1100);
   }
 
   function attachWriteBlocks() {
-    document.querySelectorAll(BLOCKS).forEach(function (b) {
-      if (b.closest(".rv-panel, .rv-banner")) return;
+    paperBlocks().forEach(function (b) {
       b.classList.add("rv-ref");
       b.setAttribute("tabindex", "0");
       b.setAttribute("title", fill(S.refTitle, { label: b.getAttribute("data-rv-label") }));
@@ -1498,13 +1503,7 @@
         });
       });
     });
-    var order = blockOrderMap();
-    groups.sort(function (a, b) {
-      var ia = a.blockId in order ? order[a.blockId] : 1e9;
-      var ib = b.blockId in order ? order[b.blockId] : 1e9;
-      return ia - ib;
-    });
-    return groups;
+    return sortByDocument(groups);
   }
 
   function attachViewBlocks() {
@@ -1563,8 +1562,7 @@
     var out = [];
     var seen = {};
     var topBlocks = [];
-    document.querySelectorAll(BLOCKS).forEach(function (b) {
-      if (b.closest(".rv-panel, .rv-banner")) return;
+    paperBlocks().forEach(function (b) {
       var sec = b.closest("section[id]");
       if (!sec) {
         topBlocks.push(b);
@@ -2093,6 +2091,13 @@
     syncSectionVisibility();
   }
 
+  // Shows one reviewer's reviews and passage pins, or everyone's (null).
+  function setViewFilter(key) {
+    viewFilter = key;
+    renderViewPanel();
+    if (isView()) { detachBlocks(); attachViewBlocks(); }
+  }
+
   function renderFilterBar(list) {
     viewUI.filterBar.textContent = "";
     if (list.length <= 1) {
@@ -2104,11 +2109,7 @@
       type: "button",
       class: "rv-filter-pill",
       "aria-pressed": viewFilter === null ? "true" : "false",
-      onclick: function () {
-        viewFilter = null;
-        renderViewPanel();
-        if (isView()) { detachBlocks(); attachViewBlocks(); }
-      },
+      onclick: function () { setViewFilter(null); },
     }, [S.viewFilterAll + " (" + list.length + ")"]);
     viewUI.filterBar.appendChild(allBtn);
 
@@ -2118,11 +2119,7 @@
         type: "button",
         class: "rv-filter-pill",
         "aria-pressed": active ? "true" : "false",
-        onclick: function () {
-          viewFilter = active ? null : reviewerKey(r);
-          renderViewPanel();
-          if (isView()) { detachBlocks(); attachViewBlocks(); }
-        },
+        onclick: function () { setViewFilter(active ? null : reviewerKey(r)); },
       }, [
         reviewerAvatar("rv-filter-avatar", 18, r),
         el("span", {}, [reviewerName(r)]),
@@ -2426,11 +2423,8 @@
     }
     syncSectionVisibility();
     if (card) {
-      card.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" });
-      card.classList.remove("rv-card-pulse");
-      void card.offsetWidth;
-      card.classList.add("rv-card-pulse");
-      setTimeout(function () { card.classList.remove("rv-card-pulse"); }, 950);
+      scrollToNode(card, "nearest");
+      pulse(card, "rv-card-pulse", 950);
     }
   }
 
@@ -2935,7 +2929,7 @@
       class: "rv-undo-btn",
       onclick: function () {
         commentsState.splice(Math.min(item.index, commentsState.length), 0, item.comment);
-        commentsState = sortCommentsByDocument(commentsState);
+        commentsState = sortByDocument(commentsState);
         lastRemoved = null;
         renderCards(item.comment.id);
         if (isWrite()) updateWriteBlockMarkers();
@@ -3036,9 +3030,8 @@
       var focusCard = focusTa.closest(".rv-card");
       if (focusCard) {
         focusCard.hidden = false;
-        focusCard.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" });
-        focusCard.classList.add("rv-card-pulse");
-        setTimeout(function () { focusCard.classList.remove("rv-card-pulse"); }, 900);
+        scrollToNode(focusCard, "nearest");
+        pulse(focusCard, "rv-card-pulse", 900);
       }
       focusTa.focus({ preventScroll: true });
     }
@@ -3073,11 +3066,8 @@
       var card = form.cards.querySelector('.rv-card[data-rv-comment-id="' + existing.id + '"]');
       if (card) {
         card.hidden = false;
-        card.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" });
-        card.classList.remove("rv-card-pulse");
-        void card.offsetWidth;
-        card.classList.add("rv-card-pulse");
-        setTimeout(function () { card.classList.remove("rv-card-pulse"); }, 900);
+        scrollToNode(card, "nearest");
+        pulse(card, "rv-card-pulse", 900);
         if (!reviewLocked) {
           var ta = card.querySelector("textarea");
           if (ta) ta.focus({ preventScroll: true });
@@ -3095,7 +3085,7 @@
         body: "",
       };
       commentsState.push(item);
-      commentsState = sortCommentsByDocument(commentsState);
+      commentsState = sortByDocument(commentsState);
       renderCards(item.id);
       updateWriteBlockMarkers();
       updateStatus();
@@ -3141,7 +3131,7 @@
     form.coi.checked = !!d.coi;
     setValue(form.coiText, d.coiText || "");
     setValue(form.text, d.text || "");
-    commentsState = sortCommentsByDocument(normalizeComments(d.comments));
+    commentsState = sortByDocument(normalizeComments(d.comments));
     lastRemoved = null;
     var disc = myDiscussion(d);
     reviewLocked = !!(signedIn() && disc && d.posted && sameValues(d, d.posted));
@@ -3165,7 +3155,7 @@
     var summary = String((d && d.text) || "").trim();
     if (summary) sections.push(summary);
 
-    var comments = sortCommentsByDocument(nonEmptyComments(d));
+    var comments = sortByDocument(nonEmptyComments(d));
     if (comments.length) {
       var lines = [COMMENTS_MARKER, "### Inline comments", ""];
       comments.forEach(function (c) {
@@ -3676,7 +3666,7 @@
         if (prot) { mine.protected = true; mine.code = posted.code || (disc && disc.code) || ""; }
         var meta = { discussion: mine, posted: cleanedValues };
         writeDraft(cleanedValues, meta);
-        commentsState = sortCommentsByDocument(cleanedValues.comments);
+        commentsState = sortByDocument(cleanedValues.comments);
         reviewLocked = true;
         renderCards();
         setBusy(false);
