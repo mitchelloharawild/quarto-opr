@@ -592,25 +592,19 @@ body.quarto-dark .rv-submitted-check { stroke: #0f172a; }
 .rv-write-subhead.rv-merge-celebrate {
   animation: rv-merge-bar 1050ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.rv-confetti-burst {
+.rv-merge-badge.rv-merge-pop::before {
+  /* Confetti: one invisible 6px dot whose coloured shadows fly outwards. */
+  content: "";
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-  z-index: 4;
-}
-.rv-confetti-dot {
-  position: absolute;
-  left: -3px;
-  top: -3px;
+  left: calc(50% - 3px);
+  top: calc(50% - 3px);
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--rv-c, #8250df);
+  pointer-events: none;
+  z-index: 4;
   opacity: 0;
-  animation: rv-confetti 880ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rv-confetti 880ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes rv-merge-pop {
@@ -631,9 +625,18 @@ body.quarto-dark .rv-submitted-check { stroke: #0f172a; }
   100% { background: var(--rv-p-bg); }
 }
 @keyframes rv-confetti {
-  0% { transform: translate(0, 0) scale(0.5); opacity: 1; }
+  0% {
+    opacity: 1;
+    box-shadow: 0 0 0 -1px #8250df, 0 0 0 -1px #2da44e, 0 0 0 -1px #2563eb, 0 0 0 -1px #bf8700, 0 0 0 -1px #a371f7,
+      0 0 0 -1px #8250df, 0 0 0 -1px #2da44e, 0 0 0 -1px #2563eb, 0 0 0 -1px #bf8700, 0 0 0 -1px #a371f7;
+  }
   70% { opacity: 1; }
-  100% { transform: translate(var(--rv-dx, 0px), var(--rv-dy, 0px)) scale(0.15); opacity: 0; }
+  100% {
+    opacity: 0;
+    box-shadow: -19px -11px 0 -2px #8250df, -15px -27px 0 -2px #2da44e, 3px -40px 0 -2px #2563eb,
+      14px -17px 0 -2px #bf8700, 29px -11px 0 -2px #a371f7, 39px 10px 0 -2px #8250df, 16px 16px 0 -2px #2da44e,
+      5px 31px 0 -2px #2563eb, -20px 35px 0 -2px #bf8700, -21px 8px 0 -2px #a371f7;
+  }
 }
 @keyframes rv-shimmer {
   0% { transform: translateX(-120%) skewX(-18deg); }
@@ -1726,10 +1729,10 @@ body.rv-view-on .rv-ref.rv-ref-pulse {
     transition: none;
   }
   .rv-merge-badge.rv-merge-pop,
+  .rv-merge-badge.rv-merge-pop::before,
   .rv-merge-badge.rv-merge-pop::after,
   .rv-merge-badge.rv-merge-pop .rv-submitted-check,
   .rv-write-subhead.rv-merge-celebrate,
-  .rv-confetti-dot,
   .rv-foot-view-gh.rv-merge-shimmer::after {
     animation: none;
   }

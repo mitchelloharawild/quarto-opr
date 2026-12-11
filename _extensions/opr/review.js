@@ -3796,45 +3796,14 @@
     return lines.join("\n") + "\n";
   }
 
-  // GitHub PR-merge-style celebration burst when a review is created or updated.
+  // GitHub PR-merge-style celebration when a review is created or updated; the
+  // confetti is CSS, on .rv-merge-pop.
   function celebrateSubmitted(disc) {
     if (!form) return;
     form.announce.textContent = fill(S.statusSubmitted, { n: disc.number });
-    form.subhead.classList.remove("rv-merge-celebrate");
-    form.mergeBadge.classList.remove("rv-merge-pop");
-    form.viewGhBtn.classList.remove("rv-merge-shimmer");
-    void form.subhead.offsetWidth;
-    form.subhead.classList.add("rv-merge-celebrate");
-    form.mergeBadge.classList.add("rv-merge-pop");
-    form.viewGhBtn.classList.add("rv-merge-shimmer");
-
-    if (!reducedMotion()) {
-      var burst = el("span", { class: "rv-confetti-burst", "aria-hidden": "true" });
-      var angles = [-150, -120, -85, -50, -20, 15, 45, 80, 120, 160];
-      var colors = ["#8250df", "#2da44e", "#2563eb", "#bf8700", "#a371f7"];
-      angles.forEach(function (deg, idx) {
-        var rad = (deg * Math.PI) / 180;
-        var dist = 22 + (idx % 3) * 9;
-        var dx = Math.round(Math.cos(rad) * dist);
-        var dy = Math.round(Math.sin(rad) * dist);
-        var dot = el("span", { class: "rv-confetti-dot" });
-        dot.style.setProperty("--rv-dx", dx + "px");
-        dot.style.setProperty("--rv-dy", dy + "px");
-        dot.style.setProperty("--rv-c", colors[idx % colors.length]);
-        dot.style.animationDelay = (idx % 3) * 35 + "ms";
-        burst.appendChild(dot);
-      });
-      form.mergeBadge.appendChild(burst);
-      setTimeout(function () { if (burst.parentNode) burst.parentNode.removeChild(burst); }, 1050);
-    }
-
-    setTimeout(function () {
-      if (!form) return;
-      form.subhead.classList.remove("rv-merge-celebrate");
-      form.mergeBadge.classList.remove("rv-merge-pop");
-      form.viewGhBtn.classList.remove("rv-merge-shimmer");
-    }, 1150);
-
+    pulse(form.subhead, "rv-merge-celebrate", 1150);
+    pulse(form.mergeBadge, "rv-merge-pop", 1150);
+    pulse(form.viewGhBtn, "rv-merge-shimmer", 1150);
     form.viewGhBtn.focus({ preventScroll: true });
   }
 
