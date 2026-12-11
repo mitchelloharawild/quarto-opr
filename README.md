@@ -1,4 +1,4 @@
-# quarto-opr
+# quarto-opr <picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo.svg" alt="opr logo" align="right" height="110"></picture>
 
 Open peer review for papers written in Quarto. Readers sign in with GitHub and
 review the paper on its own web page. Each review is posted as a **GitHub

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 32 46 46" role="img" aria-label="opr">
+<title>opr</title>
+<style>.m{stroke:#1B5E55}.t{fill:#D2ECE7}@media (prefers-color-scheme:dark){.m{stroke:#7FCFC0}.t{fill:#1D3D38}}</style>
+<path d="M11.5 60.5L4 68" fill="none" class="m" stroke-width="8" stroke-linecap="round"/>
+<circle cx="20" cy="52" r="12" class="m t" stroke-width="8"/>
+<path d="M15.8 50.5A4.5 4.5 0 0 1 19.2 47.6" fill="none" class="m" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
