@@ -264,8 +264,9 @@ Turn it on in `.github/peer-review.json`:
 ## Changing the wording
 
 Every reader-facing string can be replaced under `opr: strings:`. The keys and
-defaults are in `STRINGS` at the top of
-[`review.js`](_extensions/opr/review.js):
+defaults are in `S` at the top of [`opr.lua`](_extensions/opr/opr.lua) for the
+banner as first rendered, and in `STRINGS` at the top of
+[`review.js`](_extensions/opr/review.js) for everything else:
 
 ```yaml
 opr:

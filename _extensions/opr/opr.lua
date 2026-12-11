@@ -8,7 +8,8 @@ local DEFAULT_CLIENT_ID = "Iv23li95X3wV9nPUqBjh"  -- its GitHub App (Open Peer R
 local DEFAULT_CATEGORY = "General"
 
 -- Strings for the banner as rendered, before review.js loads the index.
--- `opr: strings:` overrides them; review.js shares the same keys.
+-- `opr: strings:` overrides them. They reach review.js through the page
+-- config, merged with the overrides, so it has no copies of its own.
 local S = {
   bannerLabel = "Peer review",
   bannerTitle = "Open peer review",
@@ -398,6 +399,7 @@ local function config(meta)
     return nil
   end
   local strings = {}
+  for k, v in pairs(S) do strings[k] = v end
   if pandoc.utils.type(r.strings) == "table" then
     for k, v in pairs(r.strings) do strings[k] = str(v) end
   end
@@ -416,7 +418,7 @@ local function config(meta)
     guide = text(r.guide),
     -- A code of conduct reviewers confirm they have read before posting.
     conduct = text(r.conduct),
-    strings = next(strings) and strings or nil,
+    strings = strings,
     -- Assessment scales for the review form, in the order given.
     scales = scales(r.scales),
     published = published(r.published, repo, version, commit),
@@ -434,10 +436,7 @@ end
 -- It claims nothing about the reviews; review.js fills in the state once the
 -- index answers. Without JavaScript the links still work.
 local function banner(c)
-  local over = c.strings or {}
-  local function s(k)
-    return over[k] or S[k]
-  end
+  local function s(k) return c.strings[k] end
   local link = "https://github.com/" .. c.repo .. "/discussions/categories/" .. slug(c.category)
   local head = '<div class="rv-banner-head">' .. ICON_REVIEW
     .. '<span class="rv-banner-title">' .. esc(s("bannerTitle")) .. "</span>"

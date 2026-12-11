@@ -5,12 +5,11 @@
 (function () {
   "use strict";
 
-  // Every reader-facing string; `opr: strings:` in the page config overrides any of them.
+  // Every reader-facing string that opr.lua does not render; `opr: strings:`
+  // overrides any of them. The page config's `strings` holds the banner's own
+  // (bannerTitle, stateChecking, historyLink, writeReview, ...) and the overrides.
   var STRINGS = {
-    // The banner. Its status line and links are first rendered by opr.lua,
-    // which shares these keys: bannerLabel, bannerTitle, stateChecking,
-    // historyLink, writeReview.
-    stateChecking: "Checking reviews…",
+    // The banner, once the index answers.
     stateReviewed: "Peer reviewed · v{version}",
     stateReviewedNoVersion: "Peer reviewed",
     stateUnreviewed: "Not yet peer reviewed",
@@ -35,7 +34,6 @@
     protectedInText: "a protected reviewer",
     and: "and",
     andOthers: "{n} other||{n} others",
-    writeReview: "Write a review",
     writeFirstReview: "Write the first review",
     details: "Details",
     scaleCount: "{n} {term}",
