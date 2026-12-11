@@ -139,9 +139,6 @@
     refHelp: "Press Enter to add or edit a comment for this part of the paper.",
     refDone: "Opened comment card for {label}.",
     previewEmpty: "Nothing to preview yet. Add passage comments or an overall summary.",
-    previewLoading: "Loading preview…",
-    previewFailed: "GitHub preview could not be loaded; showing local preview.",
-    previewLocalNote: "Local preview. Sign in to preview with GitHub Markdown rendering.",
     previewNoRec: "Not selected",
     previewNoCoi: "None declared",
     errRec: "Choose a recommendation.",
@@ -2184,7 +2181,7 @@
     if (r.hasBody) {
       if (r.summary) {
         var mdBox = el("div", { class: "rv-review-body markdown-body" });
-        renderLocalMarkdown(mdBox, r.summary, "");
+        renderMarkdown(mdBox, r.summary);
         children.push(mdBox);
       }
       if (r.comments.length) {
@@ -2207,7 +2204,7 @@
               }, [el("span", { class: "rv-card-quote-text" }, [c.quote])])
             : null;
           var noteBody = el("div", { class: "rv-note-body markdown-body" });
-          renderLocalMarkdown(noteBody, c.body, "");
+          renderMarkdown(noteBody, c.body);
           var note = el("div", { class: "rv-review-note", "data-rv-block-id": c.blockId }, [jumpBtn, quoteNode, noteBody]);
           note.addEventListener("mouseenter", function () { setActiveBlock(c.blockId); });
           note.addEventListener("mouseleave", function () { setActiveBlock(null); });
@@ -2242,7 +2239,7 @@
       var children = [head];
       if (h.note) {
         var note = el("div", { class: "rv-hidden-note markdown-body" });
-        renderLocalMarkdown(note, h.note, "");
+        renderMarkdown(note, h.note);
         children.push(note);
       }
       if (h.reason === "spam") {
@@ -2255,11 +2252,11 @@
           details.dataset.built = "1";
           var parsed = parseBody(h.body);
           var box = el("div", { class: "rv-review-body markdown-body" });
-          renderLocalMarkdown(box, parsed.text, "");
+          renderMarkdown(box, parsed.text);
           details.appendChild(box);
           (parsed.comments || []).forEach(function (c) {
             var nb = el("div", { class: "rv-note-body markdown-body" });
-            renderLocalMarkdown(nb, c.body, "");
+            renderMarkdown(nb, c.body);
             details.appendChild(el("div", { class: "rv-review-note" }, [
               el("span", { class: "rv-card-label" }, ["¶ " + c.label]),
               nb,
@@ -2305,7 +2302,7 @@
 
     var itemsList = el("div", { class: "rv-thread-list" }, g.items.map(function (it) {
       var body = el("div", { class: "rv-note-body markdown-body" });
-      renderLocalMarkdown(body, it.body, "");
+      renderMarkdown(body, it.body);
       var author = it.url
         ? el("a", { class: "rv-thread-author", href: it.url, target: "_blank", rel: "noopener" }, [reviewerName(it.review)])
         : el("span", { class: "rv-thread-author" }, [reviewerName(it.review)]);
@@ -3227,9 +3224,8 @@
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
   }
 
-  function renderLocalMarkdown(box, md, noteText) {
+  function renderMarkdown(box, md) {
     box.textContent = "";
-    if (noteText) box.appendChild(el("p", { class: "rv-preview-note" }, [noteText]));
     var cleaned = String(md || "").replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n/g, "\n");
     var lines = cleaned.split("\n");
     var i = 0;
@@ -3310,8 +3306,6 @@
   }
 
   // ---- Write Preview ----------------------------------------------------------
-  var previewSeq = 0;
-  var previewFor = null;
   function renderPreview() {
     var v = formValues();
     form.previewMeta.textContent = "";
@@ -3333,44 +3327,9 @@
     ]));
 
     var md = compileReviewMarkdown(v);
-    var box = form.preview;
-    if (!md.trim()) {
-      previewFor = null;
-      box.textContent = "";
-      box.appendChild(el("p", { class: "rv-preview-note" }, [S.previewEmpty]));
-      return;
-    }
-
-    if (!signedIn()) {
-      previewFor = null;
-      renderLocalMarkdown(box, md, S.previewLocalNote);
-      return;
-    }
-
-    if (previewFor === md) return;
-    var seq = ++previewSeq;
-    previewFor = md;
-    box.textContent = "";
-    box.appendChild(el("p", { class: "rv-preview-note" }, [S.previewLoading]));
-    form.previewPanel.setAttribute("aria-busy", "true");
-    github(GH_API + "/markdown", { text: md, mode: "gfm", context: repoName() })
-      .then(function (r) {
-        if (!r.ok) throw { status: r.status };
-        return r.text();
-      })
-      .then(function (html) {
-        if (seq !== previewSeq) return;
-        box.innerHTML = html;
-      })
-      .catch(function (e) {
-        if (seq !== previewSeq) return;
-        previewFor = null;
-        if (e && e.signin) return lostAuth();
-        renderLocalMarkdown(box, md, S.previewFailed);
-      })
-      .then(function () {
-        if (seq === previewSeq) form.previewPanel.removeAttribute("aria-busy");
-      });
+    if (md.trim()) return renderMarkdown(form.preview, md);
+    form.preview.textContent = "";
+    form.preview.appendChild(el("p", { class: "rv-preview-note" }, [S.previewEmpty]));
   }
 
   // ---- Discard, Validation & Busy State ---------------------------------------
