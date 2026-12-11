@@ -540,7 +540,9 @@ local function tag_blocks(blocks)
 end
 
 -- After the first level-1 heading when it opens the document (book chapters),
--- else at the top of the body (below Quarto's title block).
+-- else at the top of the body (below Quarto's title block). Only raw blocks
+-- may come before that heading: a heading after other content (a callout, a
+-- paragraph) is a section, and the banner stays above it.
 local function place(blocks, html)
   local at = 1
   for i, b in ipairs(blocks) do
@@ -548,7 +550,7 @@ local function place(blocks, html)
       at = i + 1
       break
     end
-    if i > 3 then break end
+    if b.t ~= "RawBlock" then break end
   end
   blocks:insert(at, pandoc.RawBlock("html", html))
 end
