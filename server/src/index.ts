@@ -825,7 +825,7 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
     if (post && (typeof user.login !== 'string' || (await canPush(tok, repo, user.login)))) return fail(403, 'own_paper');
     const text = post ? protectedBody(body, file, rid) : undefined;
 
-    /** Every discussion in the category, or a refusal when they could not all be read. */
+    /** Every discussion in the category about this file, and the caller's protected ones. */
     const scan = async () => {
       const found = await categoryDiscussions(tok, repo, category);
       if (found.repoId !== repoId) throw new GhError(502, `${repo}: repository id changed`);
@@ -833,62 +833,10 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
       const mine = reviews.filter((x) => isProtected(x.n, x.meta, slug) && x.meta!.rid === rid && !closedDuplicate(x.n)).map((x) => x.n);
       return { found, reviews, mine };
     };
-    // Fail closed: past MAX_DISCUSSIONS an older review could go unseen and be duplicated.
-    const tooMany = () => {
-      console.error(`protected ${repo}: more than ${MAX_DISCUSSIONS} discussions in "${category}"; refused`);
-      return fail(503, 'too_many_discussions', { max: MAX_DISCUSSIONS });
-    };
-
-    if (!post) {
-      const { found, mine } = await scan();
-      if (found.truncated) return tooMany();
-      const n = mine[0];
-      return n ? json(200, { id: n.id, number: n.number, url: n.url, body: n.body, updated: n.updatedAt, code: rid.slice(0, 6) }, h) : fail(404, 'not_found');
-    }
+    const ctx: ProtectedCtx = { repo, category, file, user, tok, rid, slug, h, fail, scan };
+    if (!post) return await findProtected(ctx);
     if (!text) return fail(400, 'invalid_body');
-
-    // Find-then-create under a lock, so two submissions from one account at once
-    // in this process cannot both create.
-    return await withLock(`${repo.toLowerCase()}\n${rid}\n${file}`, async () => {
-      const { found, reviews, mine } = await scan();
-      if (found.truncated) return tooMany();
-      // One review per account per paper: a named one already counts.
-      if (reviews.some((x) => !isProtected(x.n, x.meta, slug) && x.n.author?.databaseId === user.id)) return fail(409, 'named_review_exists');
-
-      const update = (id: string) =>
-        gql(tok, 'mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}', {
-          input: { discussionId: id, title: title.trim(), body: text },
-        });
-      const target = (number && mine.find((n) => n.number === number)) || mine[0];
-      let disc: any;
-      let merged = false;
-      if (target) {
-        const u = await update(target.id);
-        disc = u.updateDiscussion?.discussion ?? target;
-        // The change note the client posts for a named review; neutralised so it cannot pass for a marker.
-        const said = (typeof note === 'string' && note.trim()) || '**Review updated**.';
-        try {
-          await gql(tok, 'mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}', {
-            input: { discussionId: target.id, body: said.replace(/<!--/g, '&lt;!--') },
-          });
-        } catch (e) {
-          console.error(`protected ${repo}#${target.number}: change note not posted: ${(e as Error).message}`);
-        }
-      } else {
-        const c = await gql(tok, 'mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url createdAt}}}', {
-          input: { repositoryId: found.repoNodeId, categoryId: found.categoryId, title: title.trim(), body: text },
-        });
-        disc = c.createDiscussion?.discussion;
-        if (!disc) throw new GhError(502, 'createDiscussion returned nothing');
-        const kept = await settleDuplicates(tok, repo, disc, scan, update);
-        if (kept.id !== disc.id) {
-          disc = kept;
-          merged = true;
-        }
-      }
-      reviewsCache.delete(reviewsKey(repo, category, file));
-      return json(target || merged ? 200 : 201, { id: disc.id, number: disc.number, url: disc.url, body: text, code: rid.slice(0, 6) }, h);
-    });
+    return await saveProtected(ctx, { title: title.trim(), text, number, note });
   } catch (e) {
     if (e instanceof GhError && e.status === 404) {
       tokens.delete(repo.toLowerCase());
@@ -897,6 +845,85 @@ async function protectedReview(req: Request, url: URL, env: Env): Promise<Respon
     console.error(`protected ${repo}: ${(e as Error).message}`);
     return fail(502, 'github_error');
   }
+}
+
+/** A /protected request that passed every check, and how to read the paper's reviews. */
+interface ProtectedCtx {
+  repo: string;
+  category: string;
+  file: string;
+  user: any; // GitHub's /user for the caller
+  tok: string; // the App's installation token
+  rid: string; // the caller's reviewer id
+  slug: string; // the App's slug
+  h: Record<string, string>; // CORS headers
+  fail: (status: number, error: string, extra?: object) => Response;
+  scan: () => Promise<{ found: Discussions; reviews: { n: any; meta: Record<string, any> | undefined }[]; mine: any[] }>;
+}
+
+// Fail closed: past MAX_DISCUSSIONS an older review could go unseen and be duplicated.
+function tooMany(ctx: ProtectedCtx): Response {
+  console.error(`protected ${ctx.repo}: more than ${MAX_DISCUSSIONS} discussions in "${ctx.category}"; refused`);
+  return ctx.fail(503, 'too_many_discussions', { max: MAX_DISCUSSIONS });
+}
+
+/** GET /protected: the caller's own protected review of the file. */
+async function findProtected(ctx: ProtectedCtx): Promise<Response> {
+  const { found, mine } = await ctx.scan();
+  if (found.truncated) return tooMany(ctx);
+  const n = mine[0];
+  if (!n) return ctx.fail(404, 'not_found');
+  return json(200, { id: n.id, number: n.number, url: n.url, body: n.body, updated: n.updatedAt, code: ctx.rid.slice(0, 6) }, ctx.h);
+}
+
+/**
+ * POST /protected: update the caller's protected review, or create it. Find-then-
+ * create runs under a lock, so two submissions from one account at once in this
+ * process cannot both create; settleDuplicates covers other processes.
+ */
+async function saveProtected(ctx: ProtectedCtx, input: { title: string; text: string; number?: number | null; note?: string | null }): Promise<Response> {
+  const { repo, category, file, user, tok, rid, slug, h, fail, scan } = ctx;
+  const { title, text, number, note } = input;
+  return withLock(`${repo.toLowerCase()}\n${rid}\n${file}`, async () => {
+    const { found, reviews, mine } = await scan();
+    if (found.truncated) return tooMany(ctx);
+    // One review per account per paper: a named one already counts.
+    if (reviews.some((x) => !isProtected(x.n, x.meta, slug) && x.n.author?.databaseId === user.id)) return fail(409, 'named_review_exists');
+
+    const update = (id: string) =>
+      gql(tok, 'mutation($input:UpdateDiscussionInput!){updateDiscussion(input:$input){discussion{id number url}}}', {
+        input: { discussionId: id, title, body: text },
+      });
+    const target = (number && mine.find((n) => n.number === number)) || mine[0];
+    let disc: any;
+    let merged = false;
+    if (target) {
+      const u = await update(target.id);
+      disc = u.updateDiscussion?.discussion ?? target;
+      // The change note the client posts for a named review; neutralised so it cannot pass for a marker.
+      const said = (typeof note === 'string' && note.trim()) || '**Review updated**.';
+      try {
+        await gql(tok, 'mutation($input:AddDiscussionCommentInput!){addDiscussionComment(input:$input){comment{id}}}', {
+          input: { discussionId: target.id, body: said.replace(/<!--/g, '&lt;!--') },
+        });
+      } catch (e) {
+        console.error(`protected ${repo}#${target.number}: change note not posted: ${(e as Error).message}`);
+      }
+    } else {
+      const c = await gql(tok, 'mutation($input:CreateDiscussionInput!){createDiscussion(input:$input){discussion{id number url createdAt}}}', {
+        input: { repositoryId: found.repoNodeId, categoryId: found.categoryId, title, body: text },
+      });
+      disc = c.createDiscussion?.discussion;
+      if (!disc) throw new GhError(502, 'createDiscussion returned nothing');
+      const kept = await settleDuplicates(tok, repo, disc, scan, update);
+      if (kept.id !== disc.id) {
+        disc = kept;
+        merged = true;
+      }
+    }
+    reviewsCache.delete(reviewsKey(repo, category, file));
+    return json(target || merged ? 200 : 201, { id: disc.id, number: disc.number, url: disc.url, body: text, code: rid.slice(0, 6) }, h);
+  });
 }
 
 /**
