@@ -537,6 +537,17 @@
         return;
       }
       var login = "@" + a.login;
+      if (searching && !myDiscussion()) {
+        b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing" }, [
+          avatar("rv-banner-me", 40),
+          el("div", { class: "rv-banner-cta-text" }, [
+            el("strong", {}, [S.statusSearching]),
+            el("span", { class: "rv-banner-signed" }, [fill(S.reviewingAs, { login: login })]),
+          ]),
+          el("span", { class: "rv-banner-spin", "aria-hidden": "true" }),
+        ]));
+        return;
+      }
       b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing" }, [
         avatar("rv-banner-me", 40),
         el("div", { class: "rv-banner-cta-text" }, [
@@ -3839,6 +3850,7 @@
     searchedFor = login;
     searching = true;
     updateStatus();
+    updateBanner();
     var want = category().toLowerCase();
     function quiet(e) {
       if (e && e.signin) throw e;
@@ -3874,10 +3886,12 @@
         if (p) adopt({ id: p.id, number: p.number, url: p.url, body: p.body, updatedAt: p.updated, author: { login: login } }, p.code);
         else if (n) adopt(n);
         updateStatus();
+        updateBanner();
       })
       .catch(function (e) {
         searching = false;
         updateStatus();
+        updateBanner();
         if (e && e.signin) return lostAuth();
       });
   }
