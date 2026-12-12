@@ -2014,7 +2014,8 @@
       }, [el("pre", {}, [el("code", {}, [code.code])])]);
       return cq;
     }
-    var media = figureMedia(blockId && document.getElementById(blockId));
+    var block = blockId && document.getElementById(blockId);
+    var media = figureMedia(block);
     if (!text && !media) return null;
     var q = el("blockquote", {
       class: "rv-card-quote" + (media ? " rv-card-quote-figure" : ""),
@@ -2024,6 +2025,7 @@
       media && el("span", { class: "rv-card-quote-media", "aria-hidden": "true" }, [media]),
       text && el("span", { class: "rv-card-quote-text" }, mathNodes(text)),
     ]);
+    if (!media) figureMediaLater(q, block);
     typesetLater(q);
     return q;
   }
@@ -2057,21 +2059,64 @@
   }
 
   // A small copy of a figure's image or drawing, for its quote; null if the
-  // block is not a figure or shows something that cannot be copied.
+  // block is not a figure, or the figure is not a picture: a mock-up built
+  // from HTML has text and icons of its own, and a copy of one of its icons
+  // or drawings would misrepresent it, so its quote shows the caption alone.
+  var mediaSeq = 0;
   function figureMedia(b) {
-    if (!b || !b.querySelector("figure")) return null;
-    var found = Array.prototype.filter.call(b.querySelectorAll("figure img, figure svg"), function (n) {
-      return !n.closest("figcaption, mjx-container, .html-widget, .js-plotly-plot") && !n.parentNode.closest("svg");
+    var fig = b && b.querySelector("figure");
+    if (!fig || hasLooseText(fig)) return null;
+    var found = Array.prototype.filter.call(fig.querySelectorAll("img, svg"), function (n) {
+      return !n.closest("figcaption, mjx-container, .html-widget, .js-plotly-plot, [aria-hidden='true']") &&
+        !n.parentNode.closest("svg");
     })[0];
     if (!found) return null;
     var copy = found.cloneNode(true);
+    var id = copy.getAttribute("id");
     copy.removeAttribute("id");
+    if (id && copy.querySelector("style")) {
+      // A drawing that styles itself by its own id (as Mermaid's do) keeps its
+      // look under a new id of its own.
+      var fresh = id + "-rv-quote-" + (++mediaSeq);
+      var scope = new RegExp("#" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])", "g");
+      copy.setAttribute("id", fresh);
+      Array.prototype.forEach.call(copy.querySelectorAll("style"), function (s) {
+        s.textContent = s.textContent.replace(scope, "#" + fresh);
+      });
+    }
     copy.removeAttribute("style");
     copy.removeAttribute("width");
     copy.removeAttribute("height");
     copy.removeAttribute("loading");
     copy.setAttribute("alt", "");
     return copy;
+  }
+
+  // Whether a figure shows text of its own, beside its captions and drawings.
+  function hasLooseText(fig) {
+    var walk = document.createTreeWalker(fig, NodeFilter.SHOW_TEXT);
+    for (var t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (!/\S/.test(t.nodeValue)) continue;
+      if (t.parentNode.closest("figcaption, svg, script, style, noscript")) continue;
+      return true;
+    }
+    return false;
+  }
+
+  // A diagram the page draws after load (Mermaid) has no drawing yet when
+  // its quote is first shown: watch for it, and give the quote its thumbnail
+  // when it appears.
+  function figureMediaLater(q, b) {
+    if (!b || !b.querySelector("figure pre.mermaid-js") || !window.MutationObserver) return;
+    var watch = new MutationObserver(function () {
+      if (b.querySelector("figure pre.mermaid-js")) return;
+      watch.disconnect();
+      var media = figureMedia(b);
+      if (!media) return;
+      q.classList.add("rv-card-quote-figure");
+      q.insertBefore(el("span", { class: "rv-card-quote-media", "aria-hidden": "true" }, [media]), q.firstChild);
+    });
+    watch.observe(b, { childList: true, subtree: true });
   }
 
   // ---- Math in quotes ---------------------------------------------------------
