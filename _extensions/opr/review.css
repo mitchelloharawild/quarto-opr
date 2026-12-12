@@ -240,6 +240,11 @@ body.quarto-dark {
 .rv-banner-person > .rv-face { width: 28px; height: 28px; margin-top: 0.1rem; }
 .rv-banner-person-text { display: flex; flex-direction: column; min-width: 0; }
 .rv-banner-person-name { font-weight: 600; }
+.rv-banner-person-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.rv-banner-you {
+  font-size: 0.72rem; font-weight: 600; line-height: 1.4; border-radius: 999px; padding: 0 0.45rem;
+  background: var(--rv-accent-soft); color: var(--rv-accent);
+}
 .rv-banner-person-meta { font-size: 0.8125rem; color: var(--rv-banner-muted); }
 .rv-banner-person-rec { font-size: 0.75rem; color: var(--rv-banner-faint); }
 .rv-banner-person .rv-review-edited { margin-top: 0.1rem; }

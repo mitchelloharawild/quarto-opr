@@ -42,6 +42,10 @@
     and: "and",
     andOthers: "{n} other||{n} others",
     writeFirstReview: "Write the first review",
+    // The write button once this reader's own review is known.
+    editYourReview: "Edit your review",
+    // Beside the reader's own row under Who reviewed.
+    youMark: "you",
     // Under the actions while no one has reviewed: only Submit needs GitHub.
     writeHint: "No account needed to start; sign in with GitHub when you submit.",
     // Opens the list of reviewers; with none, only the review model.
@@ -491,7 +495,7 @@
     document.querySelectorAll("a.rv-review-toggle").forEach(function (a) {
       var label = a.querySelector(".rv-toggle-text") || a;
       if (!a.dataset.label) a.dataset.label = label.textContent;
-      label.textContent = writing ? S.exitReview : a.dataset.label;
+      label.textContent = writing ? S.exitReview : myDiscussion() ? S.editYourReview : a.dataset.label;
       a.setAttribute("aria-pressed", writing ? "true" : "false");
     });
     // Read keeps its label; open, it shows pressed.
@@ -710,6 +714,10 @@
         reviewPolicy = j.policy || null;
         updateProtectOption();
         setReviewsData(j.reviewers || [], Number(j.count) || 0, j.hidden || []);
+        // With a saved sign-in, find their own review now, not only in write
+        // mode, so the banner can offer to edit it. After the index, which says
+        // whether pseudonymous reviews are allowed.
+        if (signedIn() && canWrite()) findExisting();
       })
       .catch(function (e) {
         reviewsLoading = false;
@@ -1000,6 +1008,15 @@
   }
 
   // Details: who each reviewer is, the version they reviewed, their interests.
+  // The signed-in reader's own review: by login, or by code for a pseudonymous one.
+  function isMine(r) {
+    var login = myLogin();
+    if (!login) return false;
+    if (!r.protected) return String(r.login || "").toLowerCase() === login.toLowerCase();
+    var d = myDiscussion();
+    return !!(d && d.protected && d.code && d.code === r.code);
+  }
+
   function detailsBox(st, id) {
     var rows = st.list.map(function (r) {
       var old = !isCurrent(r);
@@ -1013,7 +1030,10 @@
       return el("li", { class: "rv-banner-person" + (old ? " rv-earlier" : "") }, [
         face(r, 28),
         el("div", { class: "rv-banner-person-text" }, [
-          r.url ? el("a", { class: "rv-banner-person-name", href: r.url }, [name]) : el("span", { class: "rv-banner-person-name" }, [name]),
+          el("span", { class: "rv-banner-person-head" }, [
+            r.url ? el("a", { class: "rv-banner-person-name", href: r.url }, [name]) : el("span", { class: "rv-banner-person-name" }, [name]),
+            isMine(r) ? el("span", { class: "rv-banner-you" }, [S.youMark]) : null,
+          ]),
           el("span", { class: "rv-banner-person-meta" }, [bits.join(" · ")]),
           r.recommendation
             ? el("span", { class: "rv-banner-person-rec" }, [S.recommendation + ": " + (S["rec_" + r.recommendation] || r.recommendation)])
