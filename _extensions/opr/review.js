@@ -42,6 +42,8 @@
     and: "and",
     andOthers: "{n} other||{n} others",
     writeFirstReview: "Write the first review",
+    // Under the actions while no one has reviewed: only Submit needs GitHub.
+    writeHint: "No account needed to start; sign in with GitHub when you submit.",
     details: "Details",
     scaleCount: "{n} {term}",
     scaleCountEarlier: "{n} on {version}",
@@ -1032,6 +1034,7 @@
         onclick: toggleDetails,
       }, [S.details])), write);
       if (write) write.dataset.label = st.count ? S.writeReview : S.writeFirstReview;
+      if (write && !st.count && canWrite()) main.appendChild(dyn(el("p", { class: "rv-banner-hint" }, [S.writeHint])));
     });
     updateToggleText();
   }
