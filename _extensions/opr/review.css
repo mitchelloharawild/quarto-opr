@@ -288,6 +288,7 @@ body.quarto-dark {
 .rv-banner-signed { margin-top: 0.2rem; }
 .rv-banner-signout { border: 0; background: none; padding: 0; color: var(--rv-accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .rv-banner-cta-text { flex: 1 1 240px; display: flex; flex-direction: column; gap: 0.1rem; }
+.rv-banner-cta-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .rv-banner-cta-text span { font-size: 0.8125rem; color: var(--rv-banner-faint); }
 .rv-banner .rv-banner-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem;

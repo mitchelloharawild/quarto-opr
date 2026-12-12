@@ -65,6 +65,12 @@
     draftingTitle: "You’re drafting a review",
     draftingBody: "It’s saved in this browser. Sign in with GitHub when you submit.",
     doneForNow: "Done for now",
+    // Signed in with a draft that isn't the posted review: which to keep.
+    conflictTitle: "You already reviewed this paper on {date}",
+    conflictTitleNoDate: "You already reviewed this paper",
+    conflictBody: "This draft was started before you signed in. Submitting it would replace your posted review.",
+    conflictKeep: "Continue posted review",
+    conflictReplace: "Replace it with this draft",
     readReviews: "Read reviews",
     reviewThanks: "Thanks for reviewing, {login}",
     reviewHow: "Click any paragraph to add a comment card in the sidebar. Your review is posted as a GitHub Discussion in {repo}.",
@@ -112,6 +118,7 @@
     statusDraft: "Draft",
     statusDraftSignedOut: "Draft (sign in to submit)",
     statusSearching: "Looking for your earlier review…",
+    statusConflict: "Choose which review to keep",
     statusSubmitted: "Submitted as #{n}",
     statusUnsaved: "Unsaved changes to #{n}",
     statusSignedOut: "Not signed in",
@@ -198,6 +205,7 @@
     errProtBlocked: "The authors have blocked pseudonymous reviews from your account on this paper.",
     errProtNamed: "You already have a review of this paper under your GitHub account. Each account gets one review: edit that one instead.",
     errProtUnavailable: "The review service does not offer pseudonymous reviews.",
+    errConflict: "Choose in the banner whether to continue your posted review or replace it with this draft.",
     errOwnPaper: "You can write to {repo}, so you count as one of this paper's authors. Authors can't review their own paper.",
     editedByOther: "Edited by someone other than the reviewer",
     hiddenBanner: "{n} review hidden by the authors: {reason}||{n} reviews hidden by the authors: {reason}",
@@ -510,6 +518,21 @@
             el("span", { class: "rv-banner-signed" }, [S.draftingBody]),
           ]),
           exit(S.doneForNow),
+        ]));
+        return;
+      }
+      if (conflict) {
+        var when = conflict.disc.updated ? formatDate(conflict.disc.updated) : "";
+        b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing rv-banner-conflict" }, [
+          avatar("rv-banner-me", 40),
+          el("div", { class: "rv-banner-cta-text" }, [
+            el("strong", {}, [when ? fill(S.conflictTitle, { date: when }) : S.conflictTitleNoDate]),
+            el("span", {}, [S.conflictBody]),
+          ]),
+          el("div", { class: "rv-banner-cta-actions" }, [
+            el("button", { type: "button", class: "rv-banner-button", onclick: function () { resolveConflict(true); } }, [S.conflictKeep]),
+            el("button", { type: "button", class: "rv-banner-button rv-banner-button-quiet", onclick: function () { resolveConflict(false); } }, [S.conflictReplace]),
+          ]),
         ]));
         return;
       }
@@ -1228,12 +1251,14 @@
   function signOut() {
     save(authKey(), null);
     reviewLocked = false;
+    conflict = null;
     setMode("hidden");
   }
 
   function lostAuth() {
     save(authKey(), null);
     reviewLocked = false;
+    conflict = null;
     authLost = true;
     updateBanner();
     if (isSidebarOpen()) renderPanel();
@@ -1548,6 +1573,9 @@
   var submitting = false;
   var searching = false;
   var searchedFor = null;
+  // A posted review found while the draft was another one: { disc, posted }
+  // until the reader chooses which to keep.
+  var conflict = null;
   var ownPaper = false;   // the signed-in reader can write to the repository
   var ownCheckedFor = null;
 
@@ -3045,6 +3073,8 @@
     var s;
     if (!isAuthed) {
       s = valuesEmpty(v) && !commentCount ? S.statusSignedOut : S.statusDraftSignedOut;
+    } else if (conflict) {
+      s = S.statusConflict;
     } else if (searching && !disc) {
       s = S.statusSearching;
     } else if (disc) {
@@ -3841,7 +3871,7 @@
           else if (Date.parse(p.updated || 0) > Date.parse(n.updatedAt || 0)) n = null;
           if (n) p = null;
         }
-        if (p) adopt({ id: p.id, number: p.number, url: p.url, body: p.body, author: { login: login } }, p.code);
+        if (p) adopt({ id: p.id, number: p.number, url: p.url, body: p.body, updatedAt: p.updated, author: { login: login } }, p.code);
         else if (n) adopt(n);
         updateStatus();
       })
@@ -3898,10 +3928,21 @@
       text: parsed.text,
       comments: parsed.comments || [],
     };
-    var disc = { id: n.id, number: n.number, url: n.url, login: n.author.login };
+    var disc = { id: n.id, number: n.number, url: n.url, login: n.author.login,
+      updated: n.updatedAt || "", version: meta.version || "" };
     if (prot) { disc.protected = true; disc.code = code; }
     var d = readDraft();
     var mine = myDiscussion(d);
+    // A draft tied to no review of theirs, unlike the posted one: never merge
+    // it silently, or Submit would overwrite the posted review. Ask instead.
+    if (!mine && !valuesEmpty(d) && !sameValues(d, posted)) {
+      conflict = { disc: disc, posted: posted };
+      reviewLocked = false;
+      addMyReview(disc, posted);
+      if (form && !submitting) applyLockState();
+      updateBanner();
+      return;
+    }
     var local = mine && mine.id !== n.id ? { comments: [] } : d;
     var values = valuesEmpty(local) ? posted : local;
     values.protected = prot;
@@ -3909,6 +3950,21 @@
     reviewLocked = sameValues(values, posted);
     addMyReview(disc, posted);
     if (form && !submitting) fillForm(readDraft());
+  }
+
+  // The reader's answer to a conflict: the posted review, or this draft in its place.
+  function resolveConflict(keepPosted) {
+    if (!conflict) return;
+    var c = conflict;
+    conflict = null;
+    if (form) flushDraft();
+    var values = keepPosted ? c.posted : readDraft();
+    values.protected = !!c.disc.protected;
+    writeDraft(values, { discussion: c.disc, posted: c.posted });
+    if (form) fillForm(readDraft());
+    else reviewLocked = !!keepPosted;
+    updateBanner();
+    updateStatus();
   }
 
   // ---- Submit -----------------------------------------------------------------
@@ -3927,6 +3983,11 @@
     if (!validate(values)) return;
     var a = getAuth();
     if (!a) return lostAuth();
+    if (conflict) {
+      form.error.textContent = S.errConflict;
+      form.error.hidden = false;
+      return;
+    }
     if (ownPaper) {
       form.error.textContent = fill(S.errOwnPaper, { repo: repoName() }) + " " + S.kept;
       form.error.hidden = false;
