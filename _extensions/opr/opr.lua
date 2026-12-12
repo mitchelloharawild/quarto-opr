@@ -484,7 +484,8 @@ local function banner(c)
   -- quiet controls on the right.
   local actions = '<div class="rv-banner-actions">' .. write
     .. '<span class="rv-banner-spacer"></span>'
-    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. ICON_EXTERNAL .. "</a></div>"
+    .. '<span class="rv-banner-quiet"><a class="rv-banner-history" href="' .. esc(link) .. '">'
+    .. esc(s("historyLink")) .. ICON_EXTERNAL .. "</a></span></div>"
   return '<section class="rv-banner" data-state="loading" aria-label="' .. esc(s("bannerLabel")) .. '">'
     .. '<div class="rv-banner-main">' .. head .. pub .. actions .. "</div></section>"
 end

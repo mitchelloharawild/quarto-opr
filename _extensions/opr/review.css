@@ -253,6 +253,8 @@ body.quarto-dark {
 }
 .rv-banner-actions[hidden] { display: none; }
 .rv-banner-spacer { flex: 1 1 0; }
+/* Who reviewed and the history link wrap together */
+.rv-banner-quiet { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.9rem; }
 .rv-banner-history {
   display: inline-flex; align-items: center; gap: 0.25rem; min-height: 40px; padding: 0;
   border: 0; background: none; font: inherit; font-size: 0.8125rem;
@@ -318,8 +320,8 @@ body.quarto-dark {
 @media (max-width: 575.98px) {
   .rv-banner-main, .rv-banner-cta { padding-left: 0.9rem; padding-right: 0.9rem; }
   .rv-banner-spacer { display: none; }
-  /* Read and Write share a row */
-  .rv-banner .rv-banner-actions > .rv-banner-button { flex: 1 1 40%; }
+  /* Read and Write fill the width: one row if they fit, else one each */
+  .rv-banner .rv-banner-actions > .rv-banner-button { flex: 1 1 auto; }
 }
 
 /* ---- Side-by-Side Split Layout (Desktop >= 992px) ------------------------- */

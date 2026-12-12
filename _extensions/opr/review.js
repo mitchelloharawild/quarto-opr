@@ -1053,7 +1053,7 @@
       var write = actions.querySelector("a.rv-review-toggle");
       if (write) write.classList.toggle("rv-banner-button-secondary", !!st.count);
       var history = actions.querySelector(".rv-banner-history");
-      actions.insertBefore(dyn(el("button", {
+      (history ? history.parentNode : actions).insertBefore(dyn(el("button", {
         type: "button",
         class: "rv-banner-more-btn",
         "aria-expanded": detailsOpen ? "true" : "false",
