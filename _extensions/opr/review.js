@@ -65,6 +65,7 @@
     draftingTitle: "You’re drafting a review",
     draftingBody: "It’s saved in this browser. Sign in with GitHub when you submit.",
     doneForNow: "Done for now",
+    continueSignIn: "Already reviewed? Sign in to continue it",
     // Signed in, with a posted review on this paper.
     editingTitle: "Editing your review",
     editingPosted: "Posted {date}",
@@ -520,7 +521,11 @@
           el("div", { class: "rv-banner-cta-text" }, [
             el("strong", {}, [S.draftingTitle]),
             el("span", {}, how),
-            el("span", { class: "rv-banner-signed" }, [S.draftingBody]),
+            el("span", { class: "rv-banner-signed" }, [
+              S.draftingBody,
+              canSignIn() ? " " : null,
+              canSignIn() ? el("button", { type: "button", class: "rv-banner-signout", onclick: signIn }, [S.continueSignIn]) : null,
+            ]),
           ]),
           exit(S.doneForNow),
         ]));
