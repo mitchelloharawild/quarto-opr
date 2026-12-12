@@ -742,8 +742,9 @@
       assessment: values ? assessmentOf(values.assess) : null,
       coi: values ? !!values.coi : false,
       coiText: values ? values.coiText : "",
-      version: paper().version || "",
-      updated: new Date().toISOString(),
+      // A review found on GitHub keeps the version and date it was posted with.
+      version: disc.version !== undefined ? disc.version : paper().version || "",
+      updated: disc.updated || new Date().toISOString(),
       replies: 0,
       body: values ? discussionBody(values) : "",
     });
