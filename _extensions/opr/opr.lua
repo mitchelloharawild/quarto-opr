@@ -14,7 +14,7 @@ local S = {
   bannerLabel = "Peer review",
   bannerTitle = "Open peer review",
   stateChecking = "Checking reviews…",
-  historyLink = "Review history",
+  historyLink = "History on GitHub",
   writeReview = "Write a review",
   -- In place of the write button when `open: false`.
   writeClosed = "Not taking new reviews",
@@ -31,6 +31,7 @@ local ICON_REVIEW = '<svg class="rv-banner-icon" width="18" height="18" viewBox=
 local ICON_JOURNAL = '<svg class="rv-pub-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   .. '<path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H19"/><path d="M8 7h7"/><path d="M8 11h5"/></svg>'
 local ICON_LOCK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+local ICON_EXTERNAL = '<svg class="rv-ext-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>'
 local ICON_PEN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>'
 
 local str = pandoc.utils.stringify
@@ -483,7 +484,7 @@ local function banner(c)
   -- quiet controls on the right.
   local actions = '<div class="rv-banner-actions">' .. write
     .. '<span class="rv-banner-spacer"></span>'
-    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. "</a></div>"
+    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. ICON_EXTERNAL .. "</a></div>"
   return '<section class="rv-banner" data-state="loading" aria-label="' .. esc(s("bannerLabel")) .. '">'
     .. '<div class="rv-banner-main">' .. head .. pub .. actions .. "</div></section>"
 end

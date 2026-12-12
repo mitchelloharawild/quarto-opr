@@ -254,7 +254,7 @@ body.quarto-dark {
 .rv-banner-actions[hidden] { display: none; }
 .rv-banner-spacer { flex: 1 1 0; }
 .rv-banner-history {
-  display: inline-flex; align-items: center; min-height: 40px; padding: 0;
+  display: inline-flex; align-items: center; gap: 0.25rem; min-height: 40px; padding: 0;
   border: 0; background: none; font: inherit; font-size: 0.8125rem;
   color: var(--rv-accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
