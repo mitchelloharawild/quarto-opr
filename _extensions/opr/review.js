@@ -1,5 +1,5 @@
 // quarto-opr: banner review count and three-mode side-by-side review UI:
-// - Hidden mode: clean paper with floating toggle & banner actions
+// - Hidden mode: clean paper with banner actions
 // - View reviews mode: all reviewers' reviews & per-passage comment threads side by side
 // - Write review mode: structured per-paragraph comment cards, summary, preview & GitHub submission
 (function () {
@@ -69,9 +69,6 @@
     modeWrite: "Write",
     resize: "Resize the review sidebar",
     hideSidebar: "Hide review sidebar",
-    showSidebar: "Review",
-    showReviews: "Reviews",
-    showSidebarLabel: "Open review sidebar",
     viewTabAll: "All reviews",
     viewTabPassages: "By passage",
     viewFilterAll: "All",
@@ -276,7 +273,6 @@
 
   var ICON_GITHUB = '<svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
   var ICON_JOURNAL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H19"/></svg>';
-  var ICON_SIDEBAR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>';
   var ICON_HIDE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 17 5-5-5-5"/><path d="m6 17 5-5-5-5"/></svg>';
   var ICON_HIDE_DOWN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 6 5 5 5-5"/><path d="m7 13 5 5 5-5"/></svg>';
   var ICON_TRASH = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
@@ -386,7 +382,6 @@
 
   // ---- Mode State ("hidden" | "view" | "write") -------------------------------
   var mode = "hidden";
-  var lastOpenMode = null;
 
   function canWrite() { return config && config.open !== false; }
   function isWrite() { return mode === "write"; }
@@ -426,7 +421,6 @@
     if (nextMode === "write" && !canWrite()) nextMode = "view";
     if (nextMode !== "hidden" && nextMode !== "view" && nextMode !== "write") nextMode = "hidden";
     if (mode === "write" && nextMode !== "write") flushDraft();
-    if (nextMode === "view" || nextMode === "write") lastOpenMode = nextMode;
 
     mode = nextMode;
     save("mode", mode === "hidden" ? null : mode);
@@ -459,7 +453,6 @@
 
     updateToggleText();
     updateBanner();
-    updateEdgeToggle();
   }
 
   function toggleLinks() {
@@ -484,63 +477,6 @@
       btn.textContent = isView() ? S.hideReviews : S.readReviews + (count ? " (" + count + ")" : "");
       btn.setAttribute("aria-pressed", isView() ? "true" : "false");
     });
-  }
-
-  // ---- Floating Edge Toggle (Hidden Mode -> View or Write) --------------------
-  var edgeToggle = null;
-  var edgeToggleLabel = null;
-  var edgeToggleCount = null;
-
-  function defaultOpenMode() {
-    if (lastOpenMode === "write" && canWrite()) return "write";
-    if (lastOpenMode === "view") return "view";
-    if (reviews && reviews.count > 0) return "view";
-    return canWrite() ? "write" : "view";
-  }
-
-  function ensureEdgeToggle() {
-    if (edgeToggle) return;
-    edgeToggleLabel = el("span", { class: "rv-edge-toggle-text" }, [S.showSidebar]);
-    edgeToggleCount = el("span", { class: "rv-edge-toggle-count", hidden: "" });
-    edgeToggle = el("button", {
-      type: "button",
-      class: "rv-edge-toggle",
-      "aria-label": S.showSidebarLabel,
-      "aria-expanded": "false",
-      onclick: function () { setMode(defaultOpenMode(), true); },
-    }, [icon(ICON_SIDEBAR), edgeToggleLabel, edgeToggleCount]);
-    document.body.appendChild(edgeToggle);
-    updateEdgeToggle();
-  }
-
-  function updateEdgeToggle() {
-    if (!edgeToggle) return;
-    var open = isSidebarOpen();
-    var reviewCount = reviews ? reviews.count : 0;
-    var hasAnything = canWrite() || reviewCount > 0 || !!(reviews && reviews.hidden.length);
-    edgeToggle.hidden = open || !hasAnything;
-    edgeToggle.setAttribute("aria-expanded", open ? "true" : "false");
-
-    var target = defaultOpenMode();
-    if (target === "view") {
-      setText(edgeToggleLabel, S.showReviews);
-      if (reviewCount > 0) {
-        setText(edgeToggleCount, String(reviewCount));
-        edgeToggleCount.hidden = false;
-      } else {
-        edgeToggleCount.hidden = true;
-      }
-    } else {
-      setText(edgeToggleLabel, S.showSidebar);
-      var d = form ? formValues() : readDraft();
-      var draftCount = nonEmptyComments(d).length;
-      if (draftCount > 0) {
-        setText(edgeToggleCount, String(draftCount));
-        edgeToggleCount.hidden = false;
-      } else {
-        edgeToggleCount.hidden = true;
-      }
-    }
   }
 
   // ---- Banner -----------------------------------------------------------------
@@ -673,7 +609,6 @@
       renderViewPanel();
     }
     updateModeCounts();
-    updateEdgeToggle();
   }
 
   function fetchReviews() {
@@ -1420,7 +1355,6 @@
       fillForm(readDraft());
       updateStatus();
       if (isWrite()) updateWriteBlockMarkers();
-      updateEdgeToggle();
     }
   });
 
@@ -3132,7 +3066,6 @@
     setText(form.discard, revert ? S.discardChanges : S.discard);
     form.discard.hidden = reviewLocked || (revert ? sameValues(v, d.posted) : (valuesEmpty(v) && commentCount === 0));
     updateModeCounts();
-    updateEdgeToggle();
   }
 
   // Protected or named is chosen once: after posting, the review keeps its kind.
@@ -4213,7 +4146,6 @@
     for (k in config.strings || {}) S[k] = config.strings[k];
     var signingIn = completeSignIn();
     toggleLinks();
-    ensureEdgeToggle();
     fetchReviews();
     signingIn.then(function (fresh) {
       var startMode = initialMode(fresh || !!signInError);

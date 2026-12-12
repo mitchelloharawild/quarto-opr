@@ -307,52 +307,6 @@ body.quarto-dark {
   .rv-banner .rv-banner-button { flex-basis: 100%; }
 }
 
-/* ---- Floating Edge Toggle (Open Review Sidebar) --------------------------- */
-.rv-edge-toggle {
-  position: fixed;
-  top: 1.25rem;
-  right: 1.25rem;
-  z-index: 1030;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 40px;
-  padding: 0 0.9rem;
-  border-radius: 999px;
-  border: 1px solid var(--bs-border-color, var(--rv-border));
-  background: var(--bs-body-bg, var(--rv-pop-bg));
-  color: var(--bs-body-color, var(--rv-text));
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.rv-edge-toggle[hidden] { display: none; }
-.rv-edge-toggle:hover {
-  border-color: var(--bs-primary, var(--rv-accent));
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
-  transform: translateY(-1px);
-}
-.rv-edge-toggle:focus-visible { outline: 2px solid var(--bs-primary, var(--rv-accent)); outline-offset: 2px; }
-.rv-edge-toggle .rv-icon { display: inline-flex; color: var(--bs-primary, var(--rv-accent)); }
-.rv-edge-toggle-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.3rem;
-  height: 1.3rem;
-  padding: 0 0.35rem;
-  border-radius: 999px;
-  background: var(--bs-primary, var(--rv-accent));
-  color: #ffffff;
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.rv-edge-toggle-count[hidden] { display: none; }
-
 /* ---- Side-by-Side Split Layout (Desktop >= 992px) ------------------------- */
 @media (min-width: 992px) {
   body.rv-sidebar-open {
@@ -1778,11 +1732,6 @@ body.rv-view-on .rv-ref.rv-ref-pulse {
 
 /* ---- Narrow Screens (< 992px): Resizable Bottom Sheet --------------------- */
 @media (max-width: 991.98px) {
-  .rv-edge-toggle {
-    top: auto;
-    bottom: 1rem;
-    right: 1rem;
-  }
   .rv-panel {
     top: auto;
     left: 0;
@@ -1815,7 +1764,6 @@ body.rv-view-on .rv-ref.rv-ref-pulse {
   body.rv-review-on .rv-ref,
   body.rv-view-on .rv-ref,
   .rv-card,
-  .rv-edge-toggle,
   .rv-icon-btn,
   .rv-mode-btn,
   .rv-nav-tab,
