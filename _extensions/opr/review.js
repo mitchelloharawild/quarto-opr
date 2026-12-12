@@ -51,16 +51,33 @@
     // Opens the list of reviewers; with none, only the review model.
     details: "Who reviewed",
     detailsNone: "About open review",
-    scaleCount: "{n} {term}",
-    scaleCountEarlier: "{n} on {version}",
-    scaleDot: "{name}: {term}",
-    scaleDotEarlier: "{name}: {term}, on {version}",
+    // The info button beside each scale's question.
+    scaleInfo: "What the {scale} terms mean",
+    // Read aloud after a step's term: who chose it.
+    scaleStepWho: "{n} reviewer, {names}||{n} reviewers, {names}",
+    scaleWhoEarlier: "{name} ({version})",
     legendCurrent: "Assessed this version",
     legendEarlier: "Assessed another version",
-    detailsVersion: "Reviewed v{version}",
-    detailsVersionEarlier: "Reviewed v{version}, not this version",
+    // Who reviewed: a table for this version's reviewers, one for earlier versions'.
+    detailsThisVersion: "This version · v{version}",
+    detailsThisVersionNoVersion: "This version",
+    detailsEarlierVersion: "Previous version · v{version}",
+    detailsEarlierVersions: "Previous versions",
     detailsNoVersion: "Version not recorded",
-    detailsNoVersionEarlier: "Version not recorded, so not this version",
+    detailsColReviewer: "Reviewer",
+    detailsNoCoi: "None",
+    detailsRead: "Read",
+    detailsReadLabel: "Read the review by {name}",
+    detailsGitHub: "GitHub",
+    detailsGitHubLabel: "The review by {name}, on GitHub",
+    // Passages the review commented on whose text has changed since.
+    detailsPassagesChanged: "{n} passage changed since||{n} passages changed since",
+    detailsPassagesChangedTitle: "The paper has changed where this review commented: {found} found again, {lost} no longer in the paper.",
+    // On a comment whose passage was edited since, or is gone.
+    passageEdited: "edited since",
+    passageEditedTitle: "This passage was edited after the review; shown is the closest match in this version.",
+    passageLost: "not in this version",
+    passageLostTitle: "This passage is no longer in the paper. The review quoted it as shown.",
     noCoi: "No competing interests",
     disclosure: "Open identities · reviews are public · managed by the authors, with no independent editor",
     disclosureProtected: " · pseudonymous reviews allowed",
@@ -314,6 +331,7 @@
   var ICON_TRASH = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
   var ICON_COMMENT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
   var ICON_DOC = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>';
+  var ICON_INFO = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>';
   var ICON_EXTERNAL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   var ICON_SUBMITTED = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path class="rv-submitted-seal" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path class="rv-submitted-check" d="m8.8 12.2 2.2 2.2 4.4-4.6"/></svg>';
   var ICON_EYE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -664,7 +682,7 @@
       replies: Number(r.replies) || 0,
       hasBody: hasBody,
       summary: parsed.text || "",
-      comments: sortByDocument(parsed.comments),
+      comments: sortByDocument(relocate(parsed.comments)),
     };
   }
 
@@ -938,6 +956,39 @@
     return a.of === sc.terms.length ? a.rank : -1;
   }
 
+  // The scales: each a row of labelled steps, worst on the left, best on the
+  // right, with the faces of those who chose each step and how many did.
+  // The question is the scale's caption; the info button opens what each term means.
+  var scaleInfoOpen = null;  // the scale id whose term meanings are open
+  var SCALE_FACES = 3;       // faces shown on a step; its count says how many chose it
+
+  function setScaleInfo(sid, focusButton) {
+    scaleInfoOpen = sid;
+    document.querySelectorAll(".rv-scale-block").forEach(function (b) {
+      var open = b.getAttribute("data-scale") === sid;
+      var btn = b.querySelector(".rv-scale-info");
+      var pop = b.querySelector(".rv-scale-pop");
+      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (pop) pop.hidden = !open;
+    });
+    if (focusButton) {
+      var btn = document.querySelector('.rv-scale-block[data-scale="' + focusButton + '"] .rv-scale-info');
+      if (btn) btn.focus();
+    }
+  }
+
+  // Closed by its button again, or by Escape.
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && scaleInfoOpen) setScaleInfo(null, scaleInfoOpen);
+  });
+
+  // "@ana" or, for a review of another version, "@ana (v1)".
+  function whoOnScale(r) {
+    if (isCurrent(r)) return reviewerName(r);
+    var v = normVersion(r.version);
+    return fill(S.scaleWhoEarlier, { name: reviewerName(r), version: v ? "v" + v : S.versionEarlier });
+  }
+
   function scaleRows(st) {
     var list = scales();
     var any = list.some(function (sc) { return st.list.some(function (r) { return placeOn(sc, r) !== -1; }); });
@@ -947,65 +998,54 @@
       var n = sc.terms.length;
       var placed = st.list.map(function (r) { return { r: r, i: placeOn(sc, r), old: !isCurrent(r) }; })
         .filter(function (x) { return x.i !== -1; });
-      var track = el("div", { class: "rv-scale-track", "aria-hidden": "true" });
-      sc.terms.forEach(function (t, i) {
-        var tick = el("span", { class: "rv-scale-tick" });
-        tick.style.left = (n > 1 ? i / (n - 1) * 100 : 50) + "%";
-        track.appendChild(tick);
-      });
-      var groups = {};
-      placed.forEach(function (x) { (groups[x.i] = groups[x.i] || []).push(x); });
-      var sr = [];
-      Object.keys(groups).forEach(function (k) {
-        var g = groups[k];
-        // Earlier versions first, so the current reviews sit on top.
-        g.sort(function (a, b) { return (b.old ? 1 : 0) - (a.old ? 1 : 0); });
-        g.forEach(function (x, j) {
-          var term = sc.terms[x.i].label;
-          var who = reviewerName(x.r);
-          var label = x.old
-            ? fill(S.scaleDotEarlier, { name: who, term: term, version: x.r.version ? "v" + normVersion(x.r.version) : S.versionEarlier })
-            : fill(S.scaleDot, { name: who, term: term });
-          var dot = el("span", { class: "rv-scale-dot" + (x.old ? " rv-earlier" : ""), title: label }, [face(x.r, 24)]);
-          dot.style.left = (n > 1 ? (1 - x.i / (n - 1)) * 100 : 50) + "%";
-          dot.style.transform = "translateX(" + ((j - (g.length - 1) / 2) * 16) + "px)";
-          track.appendChild(dot);
-          if (x.old) someEarlier = true;
-        });
-      });
-      placed.forEach(function (x) {
-        sr.push(x.old
-          ? fill(S.scaleDotEarlier, { name: reviewerName(x.r), term: sc.terms[x.i].label, version: x.r.version ? "v" + normVersion(x.r.version) : S.versionEarlier })
-          : fill(S.scaleDot, { name: reviewerName(x.r), term: sc.terms[x.i].label }));
-      });
-      var count = [];
-      sc.terms.forEach(function (t, i) {
-        var k = placed.filter(function (x) { return x.i === i && !x.old; }).length;
-        if (!k) return;
-        if (count.length) count.push(", ");
-        count = count.concat(fillNodes(S.scaleCount, { n: el("strong", {}, [String(k)]), term: t.label.toLocaleLowerCase() }));
-      });
-      var old = placed.filter(function (x) { return x.old; });
-      if (old.length) {
-        if (count.length) count.push("; ");
-        var ov = sharedVersion(old.map(function (x) { return x.r; }));
-        count.push(fill(S.scaleCountEarlier, { n: old.length, version: ov ? "v" + ov : S.versionEarlier }));
+      if (placed.some(function (x) { return x.old; })) someEarlier = true;
+      var nameId = id("scale-name");
+      var head = [
+        el("strong", { id: nameId }, [sc.label]),
+        sc.question ? el("span", { class: "rv-scale-q" }, [sc.question]) : null,
+      ];
+      if (sc.terms.some(function (t) { return t.means; })) {
+        var popId = id("scale-pop");
+        var open = scaleInfoOpen === sc.id;
+        var infoLabel = fill(S.scaleInfo, { scale: sc.label });
+        head.push(el("button", {
+          type: "button",
+          class: "rv-scale-info",
+          "aria-expanded": open ? "true" : "false",
+          "aria-controls": popId,
+          "aria-label": infoLabel,
+          title: infoLabel,
+          onclick: function () { setScaleInfo(scaleInfoOpen === sc.id ? null : sc.id); },
+        }, [icon(ICON_INFO)]));
+        // Best first, as the review form lists them.
+        head.push(el("div", { id: popId, class: "rv-scale-pop", hidden: open ? null : "" }, [
+          el("ul", {}, sc.terms.map(function (t) {
+            return el("li", {}, [el("strong", {}, [t.label]), el("span", {}, [t.means || ""])]);
+          })),
+        ]));
       }
-      if (!count.length) count = [S.scaleNotAssessed];
-      return el("div", { class: "rv-scale-row" }, [
-        el("div", { class: "rv-scale-name" }, [
-          el("strong", {}, [sc.label]),
-          sc.question ? el("span", { class: "rv-scale-q" }, [sc.question]) : null,
-        ]),
-        el("div", { class: "rv-scale-axis" }, [
-          track,
-          el("div", { class: "rv-scale-ends", "aria-hidden": "true" }, [
-            el("span", {}, [sc.terms[n - 1].label]),
-            el("span", {}, [sc.terms[0].label]),
+      var steps = [];
+      for (var i = n - 1; i >= 0; i--) {
+        var t = sc.terms[i];
+        // This version's reviewers first, so theirs are the faces shown.
+        var here = placed.filter(function (x) { return x.i === i && !x.old; })
+          .concat(placed.filter(function (x) { return x.i === i && x.old; }));
+        var who = here.map(function (x) { return whoOnScale(x.r); });
+        var tip = t.label + (t.means ? ": " + t.means : "") + (who.length ? " (" + who.join(", ") + ")" : "");
+        steps.push(el("li", { class: "rv-scale-step" + (here.length ? " rv-on" : ""), title: tip }, [
+          el("span", { class: "rv-step-top" }, [
+            el("span", { class: "rv-step-term" }, [t.label]),
+            here.length ? el("span", { class: "rv-step-n", "aria-hidden": "true" }, [String(here.length)]) : null,
           ]),
-          el("span", { class: "rv-sr-only" }, [sc.label + ": " + (sr.length ? sr.join("; ") : S.scaleNotAssessed) + "."]),
-        ]),
-        el("p", { class: "rv-scale-count" }, count),
+          el("span", { class: "rv-step-faces", "aria-hidden": "true" }, here.slice(0, SCALE_FACES).map(function (x) { return face(x.r, 24); })),
+          here.length ? el("span", { class: "rv-sr-only" }, [": " + fill(S.scaleStepWho, { n: here.length, names: who.join(", ") })]) : null,
+        ]));
+      }
+      var ol = el("ol", { class: "rv-scale-steps", "aria-labelledby": nameId }, steps);
+      ol.style.setProperty("--rv-steps", String(n));
+      return el("div", { class: "rv-scale-block", "data-scale": sc.id }, [
+        el("div", { class: "rv-scale-head" }, head),
+        ol,
       ]);
     });
     var box = el("div", { class: "rv-banner-scales" }, rows);
@@ -1028,31 +1068,73 @@
     return !!(d && d.protected && d.code && d.code === r.code);
   }
 
-  function detailsBox(st, id) {
-    var rows = st.list.map(function (r) {
-      var old = !isCurrent(r);
-      var v = normVersion(r.version);
-      var bits = [
-        v ? fill(old ? S.detailsVersionEarlier : S.detailsVersion, { version: v })
-          : (old ? S.detailsNoVersionEarlier : S.detailsNoVersion),
-        r.coi ? S.coiLabel + ": " + (r.coiText || "") : S.noCoi,
-      ];
+  // Opens the read panel on one reviewer's review.
+  function readReviewOf(r) {
+    viewFilter = reviewerKey(r);
+    viewSubTab = "all";
+    viewSubTabChosen = true;
+    setMode("view", true);
+    if (viewUI) showViewSubTab("all");
+  }
+
+  // A term on a scale: as many bars filled as steps from the worst, and its name.
+  function termCell(sc, r) {
+    var i = placeOn(sc, r);
+    if (i === -1) return el("td", { class: "rv-who-none" }, [el("span", { "aria-hidden": "true" }, ["–"]), el("span", { class: "rv-sr-only" }, [S.scaleNotAssessed])]);
+    var n = sc.terms.length;
+    var bars = [];
+    for (var k = 0; k < n; k++) bars.push(el("i", { class: k < n - i ? "rv-on" : "" }));
+    var t = sc.terms[i];
+    return el("td", { title: t.means ? t.label + ": " + t.means : null }, [
+      el("span", { class: "rv-who-term" }, [el("span", { class: "rv-who-bars", "aria-hidden": "true" }, bars), t.label]),
+    ]);
+  }
+
+  // One table of reviewers: this version's, or earlier versions'.
+  function whoTable(list, old) {
+    var scs = scales().filter(function (sc) { return list.some(function (r) { return placeOn(sc, r) !== -1; }); });
+    var anyRec = list.some(function (r) { return r.recommendation; });
+    var th = function (text, title) { return el("th", { scope: "col", title: title || null }, [text]); };
+    var head = [th(S.detailsColReviewer)];
+    if (anyRec) head.push(th(S.recommendation));
+    scs.forEach(function (sc) { head.push(th(sc.label, sc.question || null)); });
+    head.push(th(S.coiLabel));
+    var rows = list.map(function (r) {
       var name = reviewerName(r);
-      return el("li", { class: "rv-banner-person" + (old ? " rv-earlier" : "") }, [
-        face(r, 28),
-        el("div", { class: "rv-banner-person-text" }, [
-          el("span", { class: "rv-banner-person-head" }, [
-            r.url ? el("a", { class: "rv-banner-person-name", href: r.url }, [name]) : el("span", { class: "rv-banner-person-name" }, [name]),
-            isMine(r) ? el("span", { class: "rv-banner-you" }, [S.youMark]) : null,
-          ]),
-          el("span", { class: "rv-banner-person-meta" }, [bits.join(" · ")]),
-          r.recommendation
-            ? el("span", { class: "rv-banner-person-rec" }, [S["rec_" + r.recommendation] || r.recommendation])
-            : null,
-          r.editedByOther ? el("span", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]) : null,
+      var v = normVersion(r.version);
+      var changed = (r.comments || []).filter(function (c) { return c.moved || c.lost; });
+      var lost = changed.filter(function (c) { return c.lost; }).length;
+      var gh = r.url ? newTabLink("rv-who-gh", r.url, [S.detailsGitHub, icon(ICON_EXTERNAL)]) : null;
+      if (gh) gh.setAttribute("aria-label", fill(S.detailsGitHubLabel, { name: name }));
+      var who = [
+        el("span", { class: "rv-who-name" }, [
+          name,
+          old ? el("span", { class: "rv-who-meta" }, [v ? "v" + v : S.detailsNoVersion]) : null,
+          isMine(r) ? el("span", { class: "rv-banner-you" }, [S.youMark]) : null,
         ]),
-      ]);
+        el("span", { class: "rv-who-links" }, [
+          el("button", { type: "button", class: "rv-who-read", "aria-label": fill(S.detailsReadLabel, { name: name }), onclick: function () { readReviewOf(r); } }, [S.detailsRead]),
+          gh,
+        ]),
+        changed.length ? el("span", {
+          class: "rv-who-changed",
+          title: fill(S.detailsPassagesChangedTitle, { n: changed.length, found: changed.length - lost, lost: lost }),
+        }, [fill(S.detailsPassagesChanged, { n: changed.length })]) : null,
+        r.editedByOther ? el("span", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]) : null,
+      ];
+      var cells = [el("th", { scope: "row" }, [el("div", { class: "rv-who-person" }, [face(r, 24), el("div", { class: "rv-who-text" }, who)])])];
+      if (anyRec) cells.push(el("td", {}, [recPill(r.recommendation, true) || el("span", { class: "rv-who-faint" }, ["–"])]));
+      scs.forEach(function (sc) { cells.push(termCell(sc, r)); });
+      cells.push(el("td", { class: r.coi ? "" : "rv-who-faint" }, [r.coi ? (r.coiText || S.coiLabel) : S.detailsNoCoi]));
+      return el("tr", { class: old ? "rv-earlier" : "" }, cells);
     });
+    return el("div", { class: "rv-who-scroll" }, [
+      el("table", { class: "rv-who" }, [el("thead", {}, [el("tr", {}, head)]), el("tbody", {}, rows)]),
+    ]);
+  }
+
+  function detailsBox(st, boxId) {
+    var parts = [];
     var pub = published();
     if (pub) {
       var date = pub.date;
@@ -1062,24 +1144,35 @@
         if (dp.length === 3) date = new Date(dp[0], dp[1] - 1, dp[2]).toLocaleDateString(lang, { day: "numeric", month: "long", year: "numeric" });
         else if (dp.length === 2) date = new Date(dp[0], dp[1] - 1, 1).toLocaleDateString(lang, { month: "long", year: "numeric" });
       } catch (e) { /* keep the ISO date */ }
-      rows.unshift(el("li", { class: "rv-banner-person rv-banner-journal" + (pub.status === "current" ? "" : " rv-earlier") }, [
-        el("span", { class: "rv-face rv-journal-face", "aria-hidden": "true" }, [icon(ICON_JOURNAL)]),
-        el("div", { class: "rv-banner-person-text" }, [
-          el("a", { class: "rv-banner-person-name", href: pub.url }, [el("cite", {}, [pub.journal])]),
-          el("span", { class: "rv-banner-person-meta" }, [
-            pub.version ? fill(S.detailsJournal, { version: pub.version, date: date }) : fill(S.detailsJournalNoVersion, { date: date }),
+      parts.push(el("ul", { class: "rv-banner-people" }, [
+        el("li", { class: "rv-banner-person rv-banner-journal" + (pub.status === "current" ? "" : " rv-earlier") }, [
+          el("span", { class: "rv-face rv-journal-face", "aria-hidden": "true" }, [icon(ICON_JOURNAL)]),
+          el("div", { class: "rv-banner-person-text" }, [
+            el("a", { class: "rv-banner-person-name", href: pub.url }, [el("cite", {}, [pub.journal])]),
+            el("span", { class: "rv-banner-person-meta" }, [
+              pub.version ? fill(S.detailsJournal, { version: pub.version, date: date }) : fill(S.detailsJournalNoVersion, { date: date }),
+            ]),
+            el("span", { class: "rv-banner-person-rec" }, [pub.reviews ? S.detailsJournalReviews : S.detailsJournalNoReviews]),
           ]),
-          el("span", { class: "rv-banner-person-rec" }, [pub.reviews ? S.detailsJournalReviews : S.detailsJournalNoReviews]),
         ]),
       ]));
     }
+    var cur = st.list.filter(isCurrent);
+    var old = st.list.filter(function (r) { return !isCurrent(r); });
+    if (cur.length) {
+      var v = paperVersion();
+      parts.push(el("h3", { class: "rv-who-group" }, [v ? fill(S.detailsThisVersion, { version: v }) : S.detailsThisVersionNoVersion]));
+      parts.push(whoTable(cur, false));
+    }
+    if (old.length) {
+      var ov = sharedVersion(old);
+      parts.push(el("h3", { class: "rv-who-group rv-earlier" }, [ov ? fill(S.detailsEarlierVersion, { version: ov }) : S.detailsEarlierVersions]));
+      parts.push(whoTable(old, true));
+    }
     var allow = reviewPolicy && reviewPolicy.protected && reviewPolicy.protected.allow;
-    return el("div", { class: "rv-banner-details", id: id, hidden: detailsOpen ? null : "" }, [
-      rows.length ? el("ul", { class: "rv-banner-people" }, rows) : null,
-      el("p", { class: "rv-banner-disclosure" }, [S.disclosure + (allow ? S.disclosureProtected : "")]),
-    ]);
+    parts.push(el("p", { class: "rv-banner-disclosure" }, [S.disclosure + (allow ? S.disclosureProtected : "")]));
+    return el("div", { class: "rv-banner-details", id: boxId, hidden: detailsOpen ? null : "" }, parts);
   }
-
   // "1 review hidden by the authors: code of conduct", one line per reason.
   function hiddenLine() {
     var byReason = {};
@@ -1546,6 +1639,58 @@
     }
   }
 
+  // ---- Passages Changed Since a Review ----------------------------------------
+  // A block's id is a hash of its text, so any edit to a paragraph gives it a
+  // new id. A comment whose block is gone is matched by its quote to the
+  // closest block in this version (`moved`), or kept with nothing to jump to
+  // (`lost`). Its quote is what the reviewer saw either way.
+  var blockWords = null;
+  function wordsOf(s) {
+    return String(s || "").replace(/…$/, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  }
+  // 0 to 1: how many words two texts share, as a share of their lengths.
+  function overlap(a, b) {
+    if (!a.length || !b.length) return 0;
+    var n = {}, common = 0;
+    b.forEach(function (w) { n[w] = (n[w] || 0) + 1; });
+    a.forEach(function (w) { if (n[w]) { n[w]--; common++; } });
+    return 2 * common / (a.length + b.length);
+  }
+  var RELOCATE_MIN = 0.6;
+  function relocate(comments) {
+    if (!comments.length) return comments;
+    if (!blockWords) {
+      blockWords = { ids: {}, list: [] };
+      paperBlocks().forEach(function (b) {
+        blockWords.ids[b.id] = true;
+        blockWords.list.push({ id: b.id, label: b.getAttribute("data-rv-label") || "", words: wordsOf(blockText(b)) });
+      });
+    }
+    // No blocks: nothing to compare with.
+    if (!blockWords.list.length) { blockWords = null; return comments; }
+    return comments.map(function (c) {
+      if (blockWords.ids[c.blockId]) return c;
+      var words = wordsOf(c.quote);
+      var best = null, score = 0;
+      if (words.length >= 3) {
+        blockWords.list.forEach(function (b) {
+          var k = overlap(words, b.words);
+          if (k > score) { score = k; best = b; }
+        });
+      }
+      var out = {};
+      for (var key in c) out[key] = c[key];
+      if (best && score >= RELOCATE_MIN) {
+        out.blockId = best.id;
+        out.label = best.label || c.label;
+        out.moved = true;
+      } else {
+        out.lost = true;
+      }
+      return out;
+    });
+  }
+
   function jumpToBlock(blockId) {
     var target = document.getElementById(blockId);
     if (!target) return;
@@ -1589,7 +1734,7 @@
       (r.comments || []).forEach(function (c) {
         if (!c.blockId || !c.body.trim()) return;
         if (!byBlock[c.blockId]) {
-          byBlock[c.blockId] = { blockId: c.blockId, label: c.label, quote: c.quote, items: [] };
+          byBlock[c.blockId] = { blockId: c.blockId, label: c.label, quote: c.quote, moved: !!c.moved, lost: !!c.lost, items: [] };
           groups.push(byBlock[c.blockId]);
         }
         if (!byBlock[c.blockId].quote && c.quote) byBlock[c.blockId].quote = c.quote;
@@ -2071,6 +2216,13 @@
   // ---- Pieces Shared by Cards ---------------------------------------------------
   // "¶ Label": scrolls the paper to the passage `c` ({blockId, label}) comments on.
   function passageJump(c) {
+    if (c.lost) {
+      return el("span", { class: "rv-card-jump rv-card-lost", title: S.passageLostTitle }, [
+        el("span", { class: "rv-card-pilcrow", "aria-hidden": "true" }, ["¶"]),
+        el("span", { class: "rv-card-label" }, [c.label]),
+        el("span", { class: "rv-card-changed" }, [S.passageLost]),
+      ]);
+    }
     return el("button", {
       type: "button",
       class: "rv-card-jump",
@@ -2079,6 +2231,7 @@
     }, [
       el("span", { class: "rv-card-pilcrow", "aria-hidden": "true" }, ["¶"]),
       el("span", { class: "rv-card-label" }, [c.label]),
+      c.moved ? el("span", { class: "rv-card-changed", title: S.passageEditedTitle }, [S.passageEdited]) : null,
     ]);
   }
 

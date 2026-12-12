@@ -78,11 +78,23 @@ taking new reviews".
 Below the state, the banner shows the [published version](#published-version)
 if there is one, names the reviewers and says whether they reviewed this
 version and what reviewers of this version ask of the authors, most serious first
-("Of this version’s reviewers, 1 requests changes, 2 ask for no changes."), then shows each scale with every reviewer's answer. Its buttons read
-the reviews and write one; drafting needs no account, and GitHub sign-in
-comes only at Submit. **Who reviewed** lists each reviewer's version,
-competing interests and request to the authors, and **History on GitHub** opens the
-review discussions.
+("Of this version’s reviewers, 1 requests changes, 2 ask for no changes."), then shows each scale:
+its question, an ⓘ button that opens what each term means, and a step per
+term, worst to best, with how many reviewers chose it and their faces.
+Reviewers of an earlier version are counted too, with grey faces. Its buttons
+read the reviews and write one; drafting needs no account, and GitHub sign-in
+comes only at Submit. **Who reviewed** opens a table of the reviewers, this
+version's and then earlier versions', with what each asks of the authors,
+their term on each scale and their competing interests. **Read** opens one
+reviewer's review in the sidebar, and **GitHub** its discussion. **History on
+GitHub** opens all the review discussions.
+
+A comment is tied to its paragraph by a hash of the paragraph's text, so it
+survives other edits but not an edit to that paragraph. When the paragraph is
+gone, the comment is matched by its quote to the closest paragraph of this
+version and marked "edited since"; with no close match it is marked "not in
+this version", and keeps the passage as the reviewer quoted it. Who reviewed
+says how many of a review's passages have changed.
 
 Versions are compared without a leading `v`, so `v1.0` and `1.0` match. If
 the paper has no `version`, every review counts as a review of it.
@@ -194,7 +206,8 @@ Set `scales: []` to turn scales off.
 | `elife-significance` | How significant are the findings? | Landmark, Fundamental, Important, Valuable, Useful |
 | `elife-evidence` | How strong is the support for the claims? | Exceptional, Compelling, Convincing, Solid, Incomplete, Inadequate |
 
-Each term has a one-line definition, shown on the review form. The `elife-`
+Each term has a one-line definition, shown on the review form and behind the
+scale's ⓘ button in the banner. The `elife-`
 scales use eLife's terms; their significance scale has no negative end.
 
 ### Custom scales
