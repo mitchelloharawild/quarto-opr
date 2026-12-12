@@ -2022,7 +2022,7 @@
       title: text || null,
       onclick: function () { q.classList.toggle("rv-card-quote-open"); },
     }, [
-      media && el("span", { class: "rv-card-quote-media", "aria-hidden": "true" }, [media]),
+      media,
       text && el("span", { class: "rv-card-quote-text" }, mathNodes(text)),
     ]);
     if (!media) figureMediaLater(q, block);
@@ -2058,38 +2058,31 @@
     });
   }
 
-  // A small copy of a figure's image or drawing, for its quote; null if the
-  // block is not a figure, or the figure is not a picture: a mock-up built
-  // from HTML has text and icons of its own, and a copy of one of its icons
-  // or drawings would misrepresent it, so its quote shows the caption alone.
+  // ---- Figure thumbnails ------------------------------------------------------
+  // A quote of a figure shows a small copy of it beside the caption. A figure
+  // that is a picture (an image, a plot, a diagram) is copied as that picture
+  // and fitted to the box. Any other figure, such as a mock-up built from HTML,
+  // is copied whole: laid out at the size it has in the paper, made inert, and
+  // scaled to fit. A figure a copy cannot show (a canvas, widget, frame or
+  // video) has no thumbnail, and its quote shows the caption alone.
   var mediaSeq = 0;
+  var LIVE_MEDIA = "canvas, iframe, object, embed, video, audio, .html-widget, .js-plotly-plot";
+  // Drawn by the page after load: no thumbnail until it is (figureMediaLater).
+  var PENDING_MEDIA = "pre.mermaid-js";
+  // Attributes that would tie a copy to the paper: ids and what refers to
+  // them, form fields' names (a copied radio button joins the paper's group,
+  // and a checked one unchecks the paper's), focus and editing.
+  var TIED_ATTR = /^(?:on.*|id|name|for|form|tabindex|autofocus|accesskey|contenteditable|loading|popover|popovertarget|commandfor|aria-(?:controls|describedby|labelledby|owns|activedescendant|details|flowto|errormessage))$/;
+  // The paper's text settings, which the card's own would otherwise replace.
+  var SCENE_TEXT = ["font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "color"];
+
+  // The thumbnail box for a block's figure; null if it has none.
   function figureMedia(b) {
     var fig = b && b.querySelector("figure");
-    if (!fig || hasLooseText(fig)) return null;
-    var found = Array.prototype.filter.call(fig.querySelectorAll("img, svg"), function (n) {
-      return !n.closest("figcaption, mjx-container, .html-widget, .js-plotly-plot, [aria-hidden='true']") &&
-        !n.parentNode.closest("svg");
-    })[0];
-    if (!found) return null;
-    var copy = found.cloneNode(true);
-    var id = copy.getAttribute("id");
-    copy.removeAttribute("id");
-    if (id && copy.querySelector("style")) {
-      // A drawing that styles itself by its own id (as Mermaid's do) keeps its
-      // look under a new id of its own.
-      var fresh = id + "-rv-quote-" + (++mediaSeq);
-      var scope = new RegExp("#" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])", "g");
-      copy.setAttribute("id", fresh);
-      Array.prototype.forEach.call(copy.querySelectorAll("style"), function (s) {
-        s.textContent = s.textContent.replace(scope, "#" + fresh);
-      });
-    }
-    copy.removeAttribute("style");
-    copy.removeAttribute("width");
-    copy.removeAttribute("height");
-    copy.removeAttribute("loading");
-    copy.setAttribute("alt", "");
-    return copy;
+    if (!fig || fig.querySelector(LIVE_MEDIA + ", " + PENDING_MEDIA)) return null;
+    var pic = !hasLooseText(fig) && figurePicture(fig);
+    if (pic) return el("span", { class: "rv-card-quote-media mathjax_ignore tex2jax_ignore", "aria-hidden": "true" }, [pic]);
+    return figureScene(fig);
   }
 
   // Whether a figure shows text of its own, beside its captions and drawings.
@@ -2103,18 +2096,106 @@
     return false;
   }
 
+  // A copy of the image or drawing a figure is; null if it has none.
+  function figurePicture(fig) {
+    var found = Array.prototype.filter.call(fig.querySelectorAll("img, svg"), function (n) {
+      return !n.closest("figcaption, mjx-container, [aria-hidden='true']") && !n.parentNode.closest("svg");
+    })[0];
+    if (!found) return null;
+    var copy = found.cloneNode(true);
+    untie(copy);
+    copy.removeAttribute("style");
+    copy.removeAttribute("width");
+    copy.removeAttribute("height");
+    copy.setAttribute("alt", "");
+    return copy;
+  }
+
+  // A copy of the whole figure but its caption, scaled to fit its box; null if
+  // the figure is not laid out (so has no size to copy at).
+  function figureScene(fig) {
+    // A table or code listing is quoted by its caption, or as code.
+    if (fig.matches(".quarto-float-tbl, .quarto-float-lst")) return null;
+    var parts = Array.prototype.filter.call(fig.children, function (n) { return n.tagName !== "FIGCAPTION"; });
+    var top = Infinity, left = Infinity, right = -Infinity, bottom = -Infinity;
+    parts.forEach(function (n) {
+      var r = n.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      // A part that scrolls (a wide drawing on a narrow screen) is copied whole.
+      top = Math.min(top, r.top);
+      left = Math.min(left, r.left);
+      right = Math.max(right, r.left + Math.max(r.width, n.scrollWidth));
+      bottom = Math.max(bottom, r.top + Math.max(r.height, n.scrollHeight));
+    });
+    var w = Math.ceil(right - left), h = Math.ceil(bottom - top);
+    if (!(w > 0 && h > 0)) return null;
+
+    // The figure and the float around it, so the paper's CSS for them applies.
+    var shell = fig.cloneNode(false);
+    parts.forEach(function (n) { shell.appendChild(n.cloneNode(true)); });
+    var float = fig.parentNode;
+    var root = float && float.classList.contains("quarto-float") ? float.cloneNode(false) : document.createElement("div");
+    root.appendChild(shell);
+    root.querySelectorAll("script, noscript, template, " + LIVE_MEDIA).forEach(function (n) { n.remove(); });
+    untie(root);
+    root.removeAttribute("style");
+    root.classList.add("rv-card-quote-scene-root");
+    root.setAttribute("inert", "");
+    var cs = getComputedStyle(fig);
+    SCENE_TEXT.forEach(function (p) { root.style.setProperty(p, cs.getPropertyValue(p)); });
+    root.style.width = w + "px";
+    root.style.height = h + "px";
+    shell.style.margin = "0";
+
+    var box = el("span", {
+      class: "rv-card-quote-media rv-card-quote-scene mathjax_ignore tex2jax_ignore",
+      "aria-hidden": "true",
+      style: "--rv-scene-ratio: " + w + " / " + h,
+    }, [root]);
+    // Scaled to the box, whichever size it is (the card's quote opens wider).
+    function fit() {
+      var bw = box.clientWidth, bh = box.clientHeight;
+      if (!bw || !bh) return;
+      var s = Math.min(bw / w, bh / h);
+      root.style.transform = "translate(" + (bw - w * s) / 2 + "px," + (bh - h * s) / 2 + "px) scale(" + s + ")";
+    }
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+    else setTimeout(fit, 0);
+    return box;
+  }
+
+  // Cut a copy's ties to the paper (see TIED_ATTR). A drawing that styles
+  // itself by its own id (as Mermaid's do) keeps its look under a new id.
+  function untie(copy) {
+    var all = [copy].concat(Array.prototype.slice.call(copy.querySelectorAll("*")));
+    all.forEach(function (n) {
+      var id = n.getAttribute("id");
+      Array.prototype.slice.call(n.attributes).forEach(function (a) {
+        if (TIED_ATTR.test(a.name.toLowerCase())) n.removeAttribute(a.name);
+      });
+      if (id && n.tagName.toLowerCase() === "svg" && n.querySelector("style")) {
+        var fresh = id + "-rv-quote-" + (++mediaSeq);
+        var scope = new RegExp("#" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])", "g");
+        n.setAttribute("id", fresh);
+        Array.prototype.forEach.call(n.querySelectorAll("style"), function (s) {
+          s.textContent = s.textContent.replace(scope, "#" + fresh);
+        });
+      }
+    });
+  }
+
   // A diagram the page draws after load (Mermaid) has no drawing yet when
   // its quote is first shown: watch for it, and give the quote its thumbnail
   // when it appears.
   function figureMediaLater(q, b) {
-    if (!b || !b.querySelector("figure pre.mermaid-js") || !window.MutationObserver) return;
+    if (!b || !b.querySelector("figure " + PENDING_MEDIA) || !window.MutationObserver) return;
     var watch = new MutationObserver(function () {
-      if (b.querySelector("figure pre.mermaid-js")) return;
+      if (b.querySelector("figure " + PENDING_MEDIA)) return;
       watch.disconnect();
       var media = figureMedia(b);
       if (!media) return;
       q.classList.add("rv-card-quote-figure");
-      q.insertBefore(el("span", { class: "rv-card-quote-media", "aria-hidden": "true" }, [media]), q.firstChild);
+      q.insertBefore(media, q.firstChild);
     });
     watch.observe(b, { childList: true, subtree: true });
   }

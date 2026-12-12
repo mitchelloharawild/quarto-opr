@@ -1300,12 +1300,25 @@ a.rv-thread-author:hover { color: var(--rv-p-accent); text-decoration: underline
   height: auto;
   object-fit: contain;
 }
+/* A whole figure, laid out at its size in the paper and scaled to the box
+   by review.js; in an open quote, the box takes the figure's shape. */
+.rv-card-quote-scene > .rv-card-quote-scene-root {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  margin: 0 !important;
+  max-width: none !important;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
 .rv-card-quote-figure.rv-card-quote-open { flex-direction: column; }
 .rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media {
   width: 100%;
   height: auto;
   max-height: 16rem;
 }
+.rv-card-quote-figure.rv-card-quote-open .rv-card-quote-scene { aspect-ratio: var(--rv-scene-ratio); }
 .rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media > img,
 .rv-card-quote-figure.rv-card-quote-open .rv-card-quote-media > svg { max-height: 16rem; }
 
