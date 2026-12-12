@@ -246,7 +246,7 @@ body.quarto-dark {
 .rv-banner-person.rv-earlier .rv-banner-person-name { color: var(--rv-banner-muted); }
 .rv-banner-disclosure { margin-top: 0.5rem !important; font-size: 0.78rem; color: var(--rv-banner-faint); }
 
-/* Actions: read and history links on the left; Details and write on the right */
+/* Actions: Read and Write on the left; Details and history, quiet, on the right */
 .rv-banner-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem;
   margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px solid var(--rv-banner-line);
@@ -319,7 +319,8 @@ body.quarto-dark {
 @media (max-width: 575.98px) {
   .rv-banner-main, .rv-banner-cta { padding-left: 0.9rem; padding-right: 0.9rem; }
   .rv-banner-spacer { display: none; }
-  .rv-banner .rv-banner-button { flex-basis: 100%; }
+  /* Read and Write share a row */
+  .rv-banner .rv-banner-actions > .rv-banner-button { flex: 1 1 40%; }
 }
 
 /* ---- Side-by-Side Split Layout (Desktop >= 992px) ------------------------- */

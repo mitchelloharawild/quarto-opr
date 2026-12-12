@@ -1038,7 +1038,7 @@
       if (st.count) {
         actions.insertBefore(dyn(el("button", {
           type: "button",
-          class: "rv-banner-button rv-banner-button-secondary rv-banner-read",
+          class: "rv-banner-button rv-banner-read",
           "aria-pressed": isView() ? "true" : "false",
           onclick: function () { setMode(isView() ? "hidden" : "view", true); },
         }, [
@@ -1047,14 +1047,17 @@
           el("span", { class: "rv-banner-count" }, [String(st.count)]),
         ])), actions.firstChild);
       }
+      // One primary action: Read when there are reviews, otherwise Write.
       var write = actions.querySelector("a.rv-review-toggle");
+      if (write) write.classList.toggle("rv-banner-button-secondary", !!st.count);
+      var history = actions.querySelector(".rv-banner-history");
       actions.insertBefore(dyn(el("button", {
         type: "button",
         class: "rv-banner-more-btn",
         "aria-expanded": detailsOpen ? "true" : "false",
         "aria-controls": did,
         onclick: toggleDetails,
-      }, [S.details])), write);
+      }, [S.details])), history);
       if (write) write.dataset.label = st.count ? S.writeReview : S.writeFirstReview;
       if (write && !st.count && canWrite()) main.appendChild(dyn(el("p", { class: "rv-banner-hint" }, [S.writeHint])));
     });

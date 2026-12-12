@@ -479,9 +479,11 @@ local function banner(c)
     write = '<span class="rv-banner-button rv-banner-closed">' .. ICON_LOCK
       .. "<span>" .. esc(s("writeClosed")) .. "</span></span>"
   end
-  local actions = '<div class="rv-banner-actions">'
-    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. "</a>"
-    .. '<span class="rv-banner-spacer"></span>' .. write .. "</div>"
+  -- The doors into the sidebar on the left (review.js puts Read before Write);
+  -- quiet controls on the right.
+  local actions = '<div class="rv-banner-actions">' .. write
+    .. '<span class="rv-banner-spacer"></span>'
+    .. '<a class="rv-banner-history" href="' .. esc(link) .. '">' .. esc(s("historyLink")) .. "</a></div>"
   return '<section class="rv-banner" data-state="loading" aria-label="' .. esc(s("bannerLabel")) .. '">'
     .. '<div class="rv-banner-main">' .. head .. pub .. actions .. "</div></section>"
 end
