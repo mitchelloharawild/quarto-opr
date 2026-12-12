@@ -65,6 +65,11 @@
     draftingTitle: "You’re drafting a review",
     draftingBody: "It’s saved in this browser. Sign in with GitHub when you submit.",
     doneForNow: "Done for now",
+    // Signed in, with a posted review on this paper.
+    editingTitle: "Editing your review",
+    editingPosted: "Posted {date}",
+    editingVersion: "of v{version}",
+    editingVersionEarlier: "of v{version}, an earlier version",
     // Signed in with a draft that isn't the posted review: which to keep.
     conflictTitle: "You already reviewed this paper on {date}",
     conflictTitleNoDate: "You already reviewed this paper",
@@ -545,6 +550,26 @@
             el("span", { class: "rv-banner-signed" }, [fill(S.reviewingAs, { login: login })]),
           ]),
           el("span", { class: "rv-banner-spin", "aria-hidden": "true" }),
+        ]));
+        return;
+      }
+      var mine = myDiscussion();
+      if (mine) {
+        var bits = [];
+        if (mine.updated && formatDate(mine.updated)) bits.push(fill(S.editingPosted, { date: formatDate(mine.updated) }));
+        var mv = normVersion(mine.version);
+        if (mv) bits.push(fill(paperVersion() && mv !== paperVersion() ? S.editingVersionEarlier : S.editingVersion, { version: mv }));
+        var line = [bits.length ? bits.join(" · ") + " · " : ""];
+        if (mine.url) line.push(el("a", { href: mine.url }, [S.viewOnGitHub]), " · ");
+        line.push(el("button", { type: "button", class: "rv-banner-signout", onclick: signOut }, [S.signOut]));
+        b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing" }, [
+          avatar("rv-banner-me", 40),
+          el("div", { class: "rv-banner-cta-text" }, [
+            el("strong", {}, [S.editingTitle]),
+            el("span", {}, how),
+            el("span", { class: "rv-banner-signed" }, line),
+          ]),
+          exit(S.exitReview),
         ]));
         return;
       }
@@ -4025,7 +4050,8 @@
           text: values.text,
           comments: nonEmptyComments(values),
         };
-        var mine = { id: posted.id, number: posted.number, url: posted.url, login: login };
+        var mine = { id: posted.id, number: posted.number, url: posted.url, login: login,
+          updated: new Date().toISOString(), version: paper().version ? String(paper().version) : "" };
         if (prot) { mine.protected = true; mine.code = posted.code || (disc && disc.code) || ""; }
         var meta = { discussion: mine, posted: cleanedValues };
         writeDraft(cleanedValues, meta);
@@ -4036,6 +4062,7 @@
         applyLockState();
         updateStatus();
         addMyReview(mine, cleanedValues);
+        updateBanner();
         celebrateSubmitted(posted);
       })
       .catch(function (e) {
