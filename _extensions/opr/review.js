@@ -13,8 +13,8 @@
     stateReviewed: "Peer reviewed · v{version}",
     stateReviewedNoVersion: "Peer reviewed",
     // Reviews of this version, and at least one asks for changes.
-    stateRevisions: "Revisions requested · v{version}",
-    stateRevisionsNoVersion: "Revisions requested",
+    stateRevisions: "Changes requested · v{version}",
+    stateRevisionsNoVersion: "Changes requested",
     stateUnreviewed: "Not yet peer reviewed",
     stateStale: "Previous version reviewed||Previous versions reviewed",
     stateUnavailable: "Review status unavailable",
@@ -31,12 +31,12 @@
     // "||": one earlier version, or several.
     ledeMixed: "This version has been reviewed by {current}, and a previous version by {earlier}.||This version has been reviewed by {current}, and previous versions by {earlier}.",
     ledeStale: "A previous version was reviewed by {names}.||Previous versions were reviewed by {names}.",
-    // What reviewers of this version recommended, most severe first.
-    ledeTally: "Recommendations: {tally}.",
-    tally_reject: "{n} reject",
-    tally_major: "{n} major revision||{n} major revisions",
-    tally_minor: "{n} minor revision||{n} minor revisions",
-    tally_accept: "{n} accept",
+    // What reviewers of this version ask of the authors, most serious first.
+    ledeTally: "Of this version’s reviewers, {tally}.",
+    tally_fundamental: "{n} raises fundamental concerns||{n} raise fundamental concerns",
+    tally_requested: "{n} requests changes||{n} request changes",
+    tally_optional: "{n} offers optional suggestions||{n} offer optional suggestions",
+    tally_none: "{n} asks for no changes||{n} ask for no changes",
     versionEarlier: "an earlier version",
     protectedInText: "a pseudonymous reviewer",
     and: "and",
@@ -142,12 +142,13 @@
     commentUndo: "Undo",
     commentCount: "{n} comment||{n} comments",
     commentBadge: "Has review comment",
-    recommendation: "Recommendation",
-    recChoose: "Choose a recommendation…",
-    rec_accept: "Accept",
-    rec_minor: "Minor revision",
-    rec_major: "Major revision",
-    rec_reject: "Reject",
+    recommendation: "Request to the authors",
+    recChoose: "Choose what you ask of the authors…",
+    recHint: "Optional suggestions leave this version marked as peer reviewed. Changes requested or fundamental concerns mark it as changes requested.",
+    rec_none: "No changes needed",
+    rec_optional: "Optional suggestions",
+    rec_requested: "Changes requested",
+    rec_fundamental: "Fundamental concerns",
     scalesTitle: "Assessment",
     scalesHint: "Optional. Choose a term for each question you can judge.",
     scaleNotAssessed: "Not assessed",
@@ -167,7 +168,7 @@
     previewEmpty: "Nothing to preview yet. Add passage comments or an overall summary.",
     previewNoRec: "Not selected",
     previewNoCoi: "None declared",
-    errRec: "Choose a recommendation.",
+    errRec: "Choose what you ask of the authors.",
     errCoi: "Describe your competing interests, or untick the box.",
     errShort: "Your review is too short: write at least {min} characters across your summary and comments ({n} so far).",
     submit: "Submit review",
@@ -232,9 +233,19 @@
     errConduct: "Confirm that you have read the code of conduct.",
   };
 
-  var RECS = ["accept", "minor", "major", "reject"];
+  // What a reviewer asks of the authors, least to most serious. Stored in the
+  // review's `recommendation` field, the name it had before these terms.
+  var RECS = ["none", "optional", "requested", "fundamental"];
+  // Those that mark the version as "Changes requested".
+  var RECS_CHANGES = ["requested", "fundamental"];
+  // Reviews posted with the earlier accept/reject terms read as their nearest.
+  var RECS_LEGACY = { accept: "none", minor: "optional", major: "requested", reject: "fundamental" };
+  function recOf(v) {
+    if (RECS.indexOf(v) !== -1) return v;
+    return Object.prototype.hasOwnProperty.call(RECS_LEGACY, v) ? RECS_LEGACY[v] : "";
+  }
   // The Discussion body is a fixed format for tooling, so it is not translated.
-  var REC_BODY = { accept: "Accept", minor: "Minor revision", major: "Major revision", reject: "Reject" };
+  var REC_BODY = { none: "No changes needed", optional: "Optional suggestions", requested: "Changes requested", fundamental: "Fundamental concerns" };
   var SCALE_ID_RE = /^[a-z][a-z0-9-]*$/;
   var REVIEW_MARKER = "<!-- quarto-opr:review -->";
   var COMMENTS_MARKER = "<!-- quarto-opr:comments -->";
@@ -630,9 +641,7 @@
     var hasBody = typeof r.body === "string" && r.body.trim().length > 0;
     var parsed = hasBody ? parseBody(r.body) : { meta: null, text: "", comments: [] };
     var meta = parsed.meta || {};
-    var rec = RECS.indexOf(r.recommendation) !== -1
-      ? r.recommendation
-      : (RECS.indexOf(meta.recommendation) !== -1 ? meta.recommendation : "");
+    var rec = recOf(r.recommendation) || recOf(meta.recommendation);
     var coi = typeof r.coi === "boolean" ? r.coi : !!meta.coi;
     var coiText = typeof r.coiText === "string" && r.coiText ? r.coiText : (meta.coiText || "");
     var version = r.version || meta.version || "";
@@ -808,8 +817,9 @@
     // so it takes the journal's indigo rather than red.
     if (!reviews.count) st.key = published() && published().status === "current" ? "published" : "unreviewed";
     else if (current.length || !list.length) {
-      // Any review of this version asking for changes: revisions requested.
-      st.key = current.some(function (r) { return r.recommendation && r.recommendation !== "accept"; }) ? "revisions" : "reviewed";
+      // Any review of this version asking for changes: changes requested.
+      // Optional suggestions don't count.
+      st.key = current.some(function (r) { return RECS_CHANGES.indexOf(r.recommendation) !== -1; }) ? "revisions" : "reviewed";
     } else st.key = "stale";
     // The journal accepted another version: amber, as for reviews of an earlier one.
     // Closing reviews (`open: false`) leaves the pill alone: only the write button says so.
@@ -872,7 +882,7 @@
     } else {
       out = fillNodes(S.reviewedBy, { names: nameList(st.list, st.count) });
     }
-    // Reviews of this version: what they recommended. Earlier versions' don't count.
+    // Reviews of this version: what they ask of the authors. Earlier versions' don't count.
     if (st.key === "reviewed" || st.key === "revisions") {
       var tally = recTally(st.current);
       if (tally) out.push(" " + fill(S.ledeTally, { tally: tally }));
@@ -880,7 +890,7 @@
     return out;
   }
 
-  // "1 major revision, 2 accept": counts of each recommendation, most severe first.
+  // "2 request changes, 1 asks for no changes": counts of each request, most serious first.
   function recTally(list) {
     var n = {};
     list.forEach(function (r) { if (r.recommendation) n[r.recommendation] = (n[r.recommendation] || 0) + 1; });
@@ -1037,7 +1047,7 @@
           ]),
           el("span", { class: "rv-banner-person-meta" }, [bits.join(" · ")]),
           r.recommendation
-            ? el("span", { class: "rv-banner-person-rec" }, [S.recommendation + ": " + (S["rec_" + r.recommendation] || r.recommendation)])
+            ? el("span", { class: "rv-banner-person-rec" }, [S["rec_" + r.recommendation] || r.recommendation])
             : null,
           r.editedByOther ? el("span", { class: "rv-review-edited" }, [icon(ICON_EDIT), S.editedByOther]) : null,
         ]),
@@ -1388,6 +1398,9 @@
     if (!d || typeof d !== "object") return { protected: false, rec: "", assess: {}, coi: false, coiText: "", text: "", comments: [] };
     d.comments = normalizeComments(d.comments);
     d.assess = cleanChoices(d.assess);
+    // Drafts saved before the request terms replaced accept/reject.
+    d.rec = recOf(d.rec);
+    if (d.posted && typeof d.posted === "object") d.posted.rec = recOf(d.posted.rec);
     return d;
   }
 
@@ -2718,8 +2731,8 @@
       if (r.recommendation) recCounts[r.recommendation] = (recCounts[r.recommendation] || 0) + 1;
     });
     var summaryBits = [fill(S.viewSummaryCount, { n: list.length })];
-    RECS.forEach(function (k) {
-      if (recCounts[k]) summaryBits.push(recCounts[k] + " " + S["rec_" + k]);
+    RECS.slice().reverse().forEach(function (k) {
+      if (recCounts[k]) summaryBits.push(fill(S["tally_" + k], { n: recCounts[k] }));
     });
     if (hidden.length) summaryBits.push(fill(S.hiddenCount, { n: hidden.length }));
     setText(viewUI.footSummary, summaryBits.join(" · "));
@@ -2889,13 +2902,15 @@
       "aria-labelledby": f.tabComments.id,
     }, f.scope.nodes([f.undoBar, f.emptyState]));
 
-    // View 2: Overall summary, recommendation & competing interests
+    // View 2: Overall summary, request to the authors & competing interests
     var recId = id("rec");
-    f.rec = el("select", { id: recId, class: "form-select rv-select", required: "" }, [el("option", { value: "" }, [S.recChoose])].concat(
+    var recHintId = id("rec-hint");
+    f.rec = el("select", { id: recId, class: "form-select rv-select", required: "", "aria-describedby": recHintId }, [el("option", { value: "" }, [S.recChoose])].concat(
       RECS.map(function (r) { return el("option", { value: r }, [S["rec_" + r]]); })));
     f.recErr = el("p", { id: id("err"), class: "rv-field-error", hidden: "" });
     var recField = el("div", { class: "rv-field" }, [
       el("label", { for: recId, class: "rv-field-label" }, [S.recommendation]),
+      el("p", { id: recHintId, class: "rv-field-hint" }, [S.recHint]),
       f.rec, f.recErr,
     ]);
 
@@ -3415,7 +3430,7 @@
 
   function fillForm(d) {
     form.protect.checked = isProtected(d, myDiscussion(d));
-    setValue(form.rec, RECS.indexOf(d.rec) === -1 ? "" : d.rec);
+    setValue(form.rec, recOf(d.rec));
     var choices = cleanChoices(d.assess);
     form.scales.forEach(function (g) {
       var want = choices[g.id] || "";
@@ -3985,7 +4000,7 @@
     var prot = typeof code === "string" && !!code;
     var posted = {
       protected: prot,
-      rec: RECS.indexOf(meta.recommendation) === -1 ? "" : meta.recommendation,
+      rec: recOf(meta.recommendation),
       assess: choicesOf(meta.assessment),
       coi: !!meta.coi,
       coiText: meta.coiText || "",
@@ -4184,7 +4199,7 @@
     if (p.commit) version.push("`" + String(p.commit).slice(0, 7) + "`");
     var s = "**Review updated**" + (version.length ? " to version " + version.join(" · ") : "");
     if (before && before.rec && before.rec !== after.rec) {
-      s += " (recommendation: " + REC_BODY[before.rec] + " -> " + REC_BODY[after.rec] + ")";
+      s += " (request to the authors: " + REC_BODY[before.rec] + " -> " + REC_BODY[after.rec] + ")";
     }
     return s + ".";
   }
@@ -4257,7 +4272,7 @@
       lines.push("| **" + cell(x.name) + "** | " + cell(assessedTerm(x, STRINGS)) + " |");
     });
     lines.push(
-      "| **Recommendation** | " + REC_BODY[d.rec] + " |",
+      "| **Request to the authors** | " + REC_BODY[d.rec] + " |",
       "| **Competing interests** | " + (d.coi ? cell(coiText) : "None declared") + " |",
       "",
       REVIEW_MARKER,

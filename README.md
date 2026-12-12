@@ -66,8 +66,8 @@ Instead it shows the evidence a reader needs to judge it:
 | State | When |
 |---|---|
 | Not yet peer reviewed | No reviews, other than hidden ones. |
-| Peer reviewed · v1.1 | Reviews of this version, all recommending accept or giving no recommendation. |
-| Revisions requested · v1.1 | Reviews of this version, and at least one recommends minor or major revision or reject. |
+| Peer reviewed · v1.1 | Reviews of this version, none of them requesting changes or raising fundamental concerns. |
+| Changes requested · v1.1 | Reviews of this version, and at least one requests changes or raises fundamental concerns. |
 | Previous version reviewed | Reviews exist, but none of this version. Says "versions" when they span several. |
 | No open reviews yet | No reviews, and the paper has a [published version](#published-version). |
 
@@ -77,11 +77,11 @@ taking new reviews".
 
 Below the state, the banner shows the [published version](#published-version)
 if there is one, names the reviewers and says whether they reviewed this
-version and what reviewers of this version recommended, most severe first
-("Recommendations: 1 major revision, 2 accept."), then shows each scale with every reviewer's answer. Its buttons read
+version and what reviewers of this version ask of the authors, most serious first
+("Of this version’s reviewers, 1 requests changes, 2 ask for no changes."), then shows each scale with every reviewer's answer. Its buttons read
 the reviews and write one; drafting needs no account, and GitHub sign-in
 comes only at Submit. **Who reviewed** lists each reviewer's version,
-competing interests and recommendation, and **History on GitHub** opens the
+competing interests and request to the authors, and **History on GitHub** opens the
 review discussions.
 
 Versions are compared without a leading `v`, so `v1.0` and `1.0` match. If
@@ -90,7 +90,12 @@ the paper has no `version`, every review counts as a review of it.
 ### What a review contains
 
 - A term for each assessment scale the reviewer chooses to answer.
-- A recommendation: accept, minor revision, major revision, or reject.
+- What they ask of the authors: no changes needed, optional suggestions,
+  changes requested, or fundamental concerns. The paper is already published,
+  so there is no accept or reject. Reviews posted with those earlier terms are
+  read as their nearest match (accept as no changes needed, minor revision as
+  optional suggestions, major revision as changes requested, reject as
+  fundamental concerns).
 - A competing-interests declaration.
 - The review itself, in Markdown.
 
@@ -314,7 +319,7 @@ plural forms.
   is usually automatic, and drafts are kept.
 - **Banner says "Review status unavailable".** The review index couldn't be
   reached; reload later.
-- **Label reviews by recommendation.** Copy
+- **Label reviews by what they ask of the authors.** Copy
   [`templates/opr-labels.yml`](templates/opr-labels.yml) into
   `.github/workflows/`.
 

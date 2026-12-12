@@ -1,4 +1,4 @@
-# Labels each new review discussion with its recommendation.
+# Labels each new review discussion with what it asks of the authors.
 # Copy to .github/workflows/ in the paper's repository. Reviewers cannot label
 # discussions themselves (that needs triage access), so this Action does it.
 name: Label reviews
@@ -22,13 +22,16 @@ jobs:
             const m = /<!-- quarto-opr (\{.*?\}) -->/.exec(d.body || '');
             if (!m) return core.info('not a quarto-opr review');
             const meta = JSON.parse(m[1]);
-            const names = { accept: 'Accept', minor: 'Minor revision', major: 'Major revision', reject: 'Reject' };
-            const colours = { accept: '15803d', minor: '0d9488', major: 'b45309', reject: 'b91c1c' };
-            if (!names[meta.recommendation]) return core.info('no recommendation');
-            const name = `review: ${names[meta.recommendation]}`;
+            const names = { none: 'No changes needed', optional: 'Optional suggestions', requested: 'Changes requested', fundamental: 'Fundamental concerns' };
+            const colours = { none: '15803d', optional: '0d9488', requested: 'b45309', fundamental: 'b91c1c' };
+            // Reviews posted with the earlier accept/reject terms.
+            const legacy = { accept: 'none', minor: 'optional', major: 'requested', reject: 'fundamental' };
+            const rec = names[meta.recommendation] ? meta.recommendation : legacy[meta.recommendation];
+            if (!rec) return core.info('no request to the authors');
+            const name = `review: ${names[rec]}`;
             const { owner, repo } = context.repo;
             try {
-              await github.rest.issues.createLabel({ owner, repo, name, color: colours[meta.recommendation] });
+              await github.rest.issues.createLabel({ owner, repo, name, color: colours[rec] });
             } catch (e) {
               if (e.status !== 422) throw e; // 422: already exists
             }

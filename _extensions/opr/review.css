@@ -795,7 +795,7 @@ body.rv-write-locked .rv-ref:not(.rv-ref-commented):hover { background: transpar
 a.rv-review-author:hover { color: var(--rv-p-accent); text-decoration: underline; }
 .rv-review-date { font-size: 0.75rem; color: var(--rv-p-muted); }
 
-/* Semantic recommendation pills (WCAG AA in light & dark) */
+/* What the reviewer asks of the authors (WCAG AA in light & dark) */
 .rv-rec-pill {
   display: inline-flex;
   align-items: center;
@@ -808,12 +808,12 @@ a.rv-review-author:hover { color: var(--rv-p-accent); text-decoration: underline
   background: var(--rv-p-subtle);
   color: var(--rv-p-muted);
 }
-.rv-rec-pill[data-rec="accept"] { background: var(--rv-state-human-bg); color: var(--rv-state-human-fg); }
-.rv-rec-pill[data-rec="minor"] { background: var(--rv-state-partial-bg); color: var(--rv-state-partial-fg); }
-.rv-rec-pill[data-rec="major"] { background: #fef3c7; color: #92400e; }
-.rv-rec-pill[data-rec="reject"] { background: #fee2e2; color: #991b1b; }
-body.quarto-dark .rv-rec-pill[data-rec="major"] { background: #78350f; color: #fde68a; }
-body.quarto-dark .rv-rec-pill[data-rec="reject"] { background: #7f1d1d; color: #fecaca; }
+.rv-rec-pill[data-rec="none"] { background: var(--rv-state-human-bg); color: var(--rv-state-human-fg); }
+.rv-rec-pill[data-rec="optional"] { background: var(--rv-state-partial-bg); color: var(--rv-state-partial-fg); }
+.rv-rec-pill[data-rec="requested"] { background: #fef3c7; color: #92400e; }
+.rv-rec-pill[data-rec="fundamental"] { background: #fee2e2; color: #991b1b; }
+body.quarto-dark .rv-rec-pill[data-rec="requested"] { background: #78350f; color: #fde68a; }
+body.quarto-dark .rv-rec-pill[data-rec="fundamental"] { background: #7f1d1d; color: #fecaca; }
 .rv-rec-pill-sm { font-size: 0.7rem; padding: 0.1rem 0.45rem; }
 
 .rv-review-scales { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--rv-p-muted); }
