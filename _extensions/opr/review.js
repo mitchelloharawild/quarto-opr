@@ -1434,6 +1434,21 @@
     });
   }
 
+  // opr.lua marks a heading by a span around its text, and Quarto copies a
+  // heading's text, span and all, into the table of contents. The copy comes
+  // first in the page, so it would answer for the heading's id (a jump to the
+  // heading would go to the contents) and be taken for a passage. Copies
+  // outside a heading, or inside navigation, are made plain spans.
+  function unmarkHeadingCopies() {
+    document.querySelectorAll(".rv-heading").forEach(function (s) {
+      if (s.closest("h1, h2, h3, h4, h5, h6") && !s.closest("nav, #TOC, .sidebar")) return;
+      s.removeAttribute("id");
+      s.removeAttribute("data-rv-label");
+      s.classList.remove("rv-block", "rv-heading");
+      if (!s.classList.length) s.removeAttribute("class");
+    });
+  }
+
   // Items with a blockId, sorted by where that block is in the paper; unknown blocks last.
   function sortByDocument(list) {
     var order = {};
@@ -4191,6 +4206,7 @@
     for (var i = 0; i < links.length; i++) {
       config[links[i].getAttribute("data-opr-link")] = links[i].getAttribute("href");
     }
+    unmarkHeadingCopies();
     labelFloats();
     S = {};
     for (var k in STRINGS) S[k] = STRINGS[k];
