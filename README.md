@@ -97,6 +97,12 @@ the paper has no `version`, every review counts as a review of it.
 The paper's version, commit and render date are added automatically. Drafts
 are saved in the reader's browser until they submit.
 
+Each reader has one review per paper. Signed in, a returning reviewer sees
+**Edit your review** and their posted review loads into the form. If they
+drafted a new review before signing in, the banner asks whether to continue
+the posted review or replace it with the draft; nothing is overwritten
+without that choice.
+
 ## Options
 
 All options go under `opr:`. Only `repo` is required. To turn reviews off for
