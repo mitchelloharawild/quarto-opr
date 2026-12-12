@@ -33,7 +33,12 @@
   --rv-gh-bg: #24292f;
   --rv-gh-fg: #ffffff;
   --rv-gh-quiet-border: #d0d7de;
-  /* Banner state: amber, the text on screen is unreviewed; teal, reviewed */
+  /* Banner state: red, the text on screen is unreviewed; amber, only an
+     earlier version was reviewed; sky, reviewed openly with changes asked for;
+     teal, reviewed openly; indigo, reviewed by the journal that published it */
+  --rv-status-red-bg: #fee2e2;
+  --rv-status-red-fg: #991b1b;
+  --rv-status-red-edge: #dc2626;
   --rv-status-amber-bg: #fef3c7;
   --rv-status-amber-fg: #854d0e;
   --rv-status-amber-edge: #d97706;
@@ -43,6 +48,10 @@
   --rv-status-grey-bg: #e2e8f0;
   --rv-status-grey-fg: #334155;
   --rv-status-grey-edge: #94a3b8;
+  --rv-status-sky-bg: #e0f2fe;
+  --rv-status-sky-fg: #075985;
+  --rv-status-sky-edge: #0284c7;
+  --rv-status-indigo-edge: #4f46e5;
   /* The published version: indigo when it is the text on screen */
   --rv-pub-bg: #ffffff;
   --rv-pub-icon: #4338ca;
@@ -81,8 +90,11 @@ body.quarto-dark {
   --rv-gh-bg: #f6f8fa;
   --rv-gh-fg: #24292f;
   --rv-gh-quiet-border: #475569;
-  --rv-status-amber-bg: #422006;
-  --rv-status-amber-fg: #fcd34d;
+  --rv-status-red-bg: #991b1b;
+  --rv-status-red-fg: #fee2e2;
+  --rv-status-red-edge: #f87171;
+  --rv-status-amber-bg: #78350f;
+  --rv-status-amber-fg: #fde68a;
   --rv-status-amber-edge: #f59e0b;
   --rv-status-teal-bg: #134e4a;
   --rv-status-teal-fg: #99f6e4;
@@ -90,6 +102,10 @@ body.quarto-dark {
   --rv-status-grey-bg: #334155;
   --rv-status-grey-fg: #e2e8f0;
   --rv-status-grey-edge: #64748b;
+  --rv-status-sky-bg: #0c4a6e;
+  --rv-status-sky-fg: #bae6fd;
+  --rv-status-sky-edge: #38bdf8;
+  --rv-status-indigo-edge: #818cf8;
   --rv-pub-bg: #172033;
   --rv-pub-icon: #a5b4fc;
   --rv-pub-chip-bg: #312e81;
@@ -98,8 +114,10 @@ body.quarto-dark {
 
 /* ---- Banner --------------------------------------------------------------- */
 /* Status line, one sentence, the scales, then actions. The left edge takes the
-   state's colour: amber when the text on screen is unreviewed, teal when it is
-   reviewed, grey otherwise. The pill always says it in words. */
+   state's colour: red when the text on screen is unreviewed, amber when only an
+   earlier version was, sky when reviewers of it asked for changes, teal when
+   it is reviewed openly and they did not, indigo when the journal
+   that published it reviewed it, grey otherwise. The pill always says it in words. */
 .rv-banner {
   --rv-banner-edge: var(--rv-status-grey-edge);
   border: 1px solid var(--rv-banner-border);
@@ -112,8 +130,11 @@ body.quarto-dark {
   font-size: 0.875rem;
   line-height: 1.45;
 }
-.rv-banner[data-state="unreviewed"], .rv-banner[data-state="stale"] { --rv-banner-edge: var(--rv-status-amber-edge); }
+.rv-banner[data-state="unreviewed"] { --rv-banner-edge: var(--rv-status-red-edge); }
+.rv-banner[data-state="stale"] { --rv-banner-edge: var(--rv-status-amber-edge); }
 .rv-banner[data-state="reviewed"] { --rv-banner-edge: var(--rv-status-teal-edge); }
+.rv-banner[data-state="revisions"] { --rv-banner-edge: var(--rv-status-sky-edge); }
+.rv-banner[data-state="published"] { --rv-banner-edge: var(--rv-status-indigo-edge); }
 .rv-banner p { margin: 0; }
 .rv-banner-main { padding: 0.9rem 1.1rem 0.75rem; display: flex; flex-direction: column; }
 .rv-banner-head { display: flex; align-items: center; gap: 0.4rem 0.65rem; flex-wrap: wrap; }
@@ -124,8 +145,11 @@ body.quarto-dark {
   font-size: 0.8125rem; font-weight: 600; border-radius: 999px; padding: 0.1rem 0.65rem;
   background: var(--rv-status-grey-bg); color: var(--rv-status-grey-fg);
 }
-.rv-banner-state[data-state="unreviewed"], .rv-banner-state[data-state="stale"] { background: var(--rv-status-amber-bg); color: var(--rv-status-amber-fg); }
+.rv-banner-state[data-state="unreviewed"] { background: var(--rv-status-red-bg); color: var(--rv-status-red-fg); }
+.rv-banner-state[data-state="stale"] { background: var(--rv-status-amber-bg); color: var(--rv-status-amber-fg); }
 .rv-banner-state[data-state="reviewed"] { background: var(--rv-status-teal-bg); color: var(--rv-status-teal-fg); }
+.rv-banner-state[data-state="revisions"] { background: var(--rv-status-sky-bg); color: var(--rv-status-sky-fg); }
+.rv-banner-state[data-state="published"] { background: var(--rv-pub-chip-bg); color: var(--rv-pub-chip-fg); }
 
 /* Faces: reviewers' avatars on the scales and in Details; grey when they reviewed another version */
 .rv-face {
@@ -268,6 +292,11 @@ body.quarto-dark {
 }
 .rv-banner .rv-banner-button:hover { filter: brightness(1.12); }
 .rv-banner .rv-banner-button.rv-banner-button-quiet { background: transparent; color: var(--rv-banner-text); border-color: var(--rv-gh-quiet-border); }
+/* Reviews closed (`open: false`): the write button's place, inactive */
+.rv-banner .rv-banner-button.rv-banner-closed {
+  background: transparent; color: var(--rv-banner-muted); border: 1px dashed var(--rv-gh-quiet-border);
+  cursor: default; filter: none;
+}
 .rv-banner .rv-banner-button:focus-visible { outline: 2px solid var(--rv-accent); outline-offset: 2px; }
 @media (max-width: 620px) {
   .rv-scale-row { grid-template-columns: minmax(0, 1fr); }

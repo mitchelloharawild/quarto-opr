@@ -12,10 +12,11 @@
     // The banner, once the index answers.
     stateReviewed: "Peer reviewed · v{version}",
     stateReviewedNoVersion: "Peer reviewed",
+    // Reviews of this version, and at least one asks for changes.
+    stateRevisions: "Revisions requested · v{version}",
+    stateRevisionsNoVersion: "Revisions requested",
     stateUnreviewed: "Not yet peer reviewed",
-    stateStale: "Reviews apply to v{version}",
-    stateStaleNoVersion: "Reviews apply to an earlier version",
-    stateClosed: "Not taking new reviews",
+    stateStale: "Previous version reviewed||Previous versions reviewed",
     stateUnavailable: "Review status unavailable",
     // With a published version (`published:`): the journal's review isn't open review.
     statePublished: "No open reviews yet",
@@ -30,6 +31,12 @@
     // "||": one earlier version, or several.
     ledeMixed: "This version has been reviewed by {current}, and a previous version by {earlier}.||This version has been reviewed by {current}, and previous versions by {earlier}.",
     ledeStale: "A previous version was reviewed by {names}.||Previous versions were reviewed by {names}.",
+    // What reviewers of this version recommended, most severe first.
+    ledeTally: "Recommendations: {tally}.",
+    tally_reject: "{n} reject",
+    tally_major: "{n} major revision||{n} major revisions",
+    tally_minor: "{n} minor revision||{n} minor revisions",
+    tally_accept: "{n} accept",
     versionEarlier: "an earlier version",
     protectedInText: "a pseudonymous reviewer",
     and: "and",
@@ -767,12 +774,16 @@
     var st = { list: list, current: current, earlier: earlier, count: reviews.count };
     // "Revised after review" (blue) would go here: it needs an author response
     // linked to a version, which reviews cannot record yet.
-    // The journal accepted the text on screen: not open review, but not
-    // unreviewed either, so it is neutral rather than amber.
+    // The journal accepted the text on screen: reviewed, though not openly,
+    // so it takes the journal's indigo rather than red.
     if (!reviews.count) st.key = published() && published().status === "current" ? "published" : "unreviewed";
-    else if (current.length || !list.length) st.key = "reviewed";
-    else st.key = "stale";
-    st.pillKey = canWrite() ? st.key : "closed";
+    else if (current.length || !list.length) {
+      // Any review of this version asking for changes: revisions requested.
+      st.key = current.some(function (r) { return r.recommendation && r.recommendation !== "accept"; }) ? "revisions" : "reviewed";
+    } else st.key = "stale";
+    // The journal accepted another version: amber, as for reviews of an earlier one.
+    // Closing reviews (`open: false`) leaves the pill alone: only the write button says so.
+    st.pillKey = st.key === "unreviewed" && published() ? "stale" : st.key;
     return st;
   }
 
@@ -780,12 +791,11 @@
     var pv = paperVersion();
     if (st.key === "loading") return S.stateChecking || "";
     if (st.key === "error") return S.stateUnavailable;
-    if (st.pillKey === "closed") return S.stateClosed;
     if (st.key === "published" || (st.key === "unreviewed" && published())) return S.statePublished;
     if (st.key === "unreviewed") return S.stateUnreviewed;
     if (st.key === "reviewed") return pv ? fill(S.stateReviewed, { version: pv }) : S.stateReviewedNoVersion;
-    var old = commonVersion(st.earlier);
-    return old ? fill(S.stateStale, { version: old }) : S.stateStaleNoVersion;
+    if (st.key === "revisions") return pv ? fill(S.stateRevisions, { version: pv }) : S.stateRevisionsNoVersion;
+    return fill(S.stateStale, { n: versionCount(st.earlier) });
   }
 
   // A template filled with text or nodes: "{names}" may be a list of links.
@@ -816,7 +826,6 @@
 
   function ledeNodes(st) {
     var out;
-    // The pill already says when reviews are closed, so the sentence doesn't.
     var pub = published();
     if (st.key === "published") out = [];
     else if (st.key === "unreviewed" && pub) {
@@ -833,7 +842,20 @@
     } else {
       out = fillNodes(S.reviewedBy, { names: nameList(st.list, st.count) });
     }
+    // Reviews of this version: what they recommended. Earlier versions' don't count.
+    if (st.key === "reviewed" || st.key === "revisions") {
+      var tally = recTally(st.current);
+      if (tally) out.push(" " + fill(S.ledeTally, { tally: tally }));
+    }
     return out;
+  }
+
+  // "1 major revision, 2 accept": counts of each recommendation, most severe first.
+  function recTally(list) {
+    var n = {};
+    list.forEach(function (r) { if (r.recommendation) n[r.recommendation] = (n[r.recommendation] || 0) + 1; });
+    return RECS.slice().reverse().filter(function (k) { return n[k]; })
+      .map(function (k) { return fill(S["tally_" + k], { n: n[k] }); }).join(", ");
   }
 
   // A reviewer's picture: their avatar, initials if it fails, or the silhouette.

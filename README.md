@@ -66,14 +66,19 @@ Instead it shows the evidence a reader needs to judge it:
 | State | When |
 |---|---|
 | Not yet peer reviewed | No reviews, other than hidden ones. |
-| Peer reviewed · v1.1 | At least one review of this version. |
-| Reviews apply to v1.0 | Reviews exist, but none of this version. |
+| Peer reviewed · v1.1 | Reviews of this version, all recommending accept or giving no recommendation. |
+| Revisions requested · v1.1 | Reviews of this version, and at least one recommends minor or major revision or reject. |
+| Previous version reviewed | Reviews exist, but none of this version. Says "versions" when they span several. |
 | No open reviews yet | No reviews, and the paper has a [published version](#published-version). |
-| Not taking new reviews | `open: false`. Earlier reviews are still shown. |
+
+With `open: false` the state is unchanged, and earlier reviews are still
+shown; only the **Write a review** button changes, to an inactive "Not
+taking new reviews".
 
 Below the state, the banner shows the [published version](#published-version)
 if there is one, names the reviewers and says whether they reviewed this
-version, then shows each scale with every reviewer's answer. Its links read
+version and what reviewers of this version recommended, most severe first
+("Recommendations: 1 major revision, 2 accept."), then shows each scale with every reviewer's answer. Its links read
 the reviews, open the review history on GitHub, and write a review.
 **Details** lists each reviewer's version, competing interests and
 recommendation.
@@ -101,7 +106,7 @@ one page, put `opr: false` in its front matter.
 | `repo`     | —                    | Repository (`owner/name`) where reviews are posted.      |
 | `version`  | document `version:`  | Paper version recorded with each review.                 |
 | `scales`   | `[soundness, contribution]` | Questions reviewers answer. See [Assessment scales](#assessment-scales). |
-| `open`     | `true`               | Set to `false` to stop accepting new reviews.            |
+| `open`     | `true`               | Set to `false` to stop accepting new reviews. The state is unchanged; the write button reads "Not taking new reviews". |
 | `published`| none                 | The journal version of the paper. See [Published version](#published-version). |
 | `conduct`  | none                 | Link to your code of conduct. Reviewers confirm they have read it before posting. |
 | `guide`    | none                 | Link to your "how to review" guidance.                   |
@@ -141,12 +146,14 @@ and the version, never the journal's name. The box says whether the journal
 published its reviews: when Crossref links to them, it links to them too.
 
 - **The journal accepted the version on screen:** the box is highlighted.
-  With no open reviews, the pill reads "No open reviews yet", in grey rather
-  than amber.
+  With no open reviews, the pill reads "No open reviews yet", in indigo, the
+  colour of the box, rather than the red of unreviewed text.
 - **The paper has changed since:** the box is grey. If the accepted version
   has a git tag (`v1.2` or `1.2`), it links to a GitHub comparison with the
-  version on screen, and the banner says the changes are unreviewed.
-- **An earlier version is on screen:** the box is grey, and the banner says so.
+  version on screen, and the banner says the changes are unreviewed. With no
+  open reviews, the pill is amber, as for reviews of an earlier version.
+- **An earlier version is on screen:** the box is grey, and the banner says
+  so. With no open reviews, the pill is amber.
 
 The journal is never counted as a reviewer. It is listed first under
 **Details**. If the DOI can't be found, or isn't a journal or proceedings
