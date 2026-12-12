@@ -59,6 +59,10 @@
     disclosure: "Open identities · reviews are public · managed by the authors, with no independent editor",
     disclosureProtected: " · pseudonymous reviews allowed",
     exitReview: "Exit review",
+    // Write mode, signed out: the draft is safe, and GitHub waits for Submit.
+    draftingTitle: "You’re drafting a review",
+    draftingBody: "It’s saved in this browser. Sign in with GitHub when you submit.",
+    doneForNow: "Done for now",
     readReviews: "Read the reviews",
     hideReviews: "Hide reviews",
     reviewThanks: "Thanks for reviewing, {login}",
@@ -484,16 +488,31 @@
   // ---- Banner -----------------------------------------------------------------
   function updateBanner() {
     var a = getAuth();
-    var reviewing = isWrite() && !!a;
+    var reviewing = isWrite();
     document.querySelectorAll(".rv-banner").forEach(function (b) {
       var old = b.querySelector(".rv-banner-reviewing");
       if (old) old.parentNode.removeChild(old);
       var actions = b.querySelector(".rv-banner-actions");
       if (actions) actions.hidden = reviewing;
       if (!reviewing) return;
-      var login = "@" + a.login;
       var how = [fill(S.reviewHow, { repo: repoName() }) + " "];
       if (config.guide) how.push(el("a", { href: config.guide }, [S.reviewGuide]));
+      var exit = function (label) {
+        return el("a", { class: "rv-banner-button rv-banner-button-quiet", href: "?review=0", onclick: function (ev) { ev.preventDefault(); setMode("hidden"); } }, [label]);
+      };
+      if (!a) {
+        b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing" }, [
+          el("span", { class: "rv-banner-me rv-banner-me-pen", "aria-hidden": "true" }, [icon(ICON_EDIT)]),
+          el("div", { class: "rv-banner-cta-text" }, [
+            el("strong", {}, [S.draftingTitle]),
+            el("span", {}, how),
+            el("span", { class: "rv-banner-signed" }, [S.draftingBody]),
+          ]),
+          exit(S.doneForNow),
+        ]));
+        return;
+      }
+      var login = "@" + a.login;
       b.appendChild(el("div", { class: "rv-banner-cta rv-banner-reviewing" }, [
         avatar("rv-banner-me", 40),
         el("div", { class: "rv-banner-cta-text" }, [
@@ -504,7 +523,7 @@
             el("button", { type: "button", class: "rv-banner-signout", onclick: signOut }, [S.signOut]),
           ]),
         ]),
-        el("a", { class: "rv-banner-button rv-banner-button-quiet", href: "?review=0", onclick: function (ev) { ev.preventDefault(); setMode("hidden"); } }, [S.exitReview]),
+        exit(S.exitReview),
       ]));
     });
     updateToggleText();
