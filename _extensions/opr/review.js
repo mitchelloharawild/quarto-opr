@@ -63,8 +63,7 @@
     draftingTitle: "You’re drafting a review",
     draftingBody: "It’s saved in this browser. Sign in with GitHub when you submit.",
     doneForNow: "Done for now",
-    readReviews: "Read the reviews",
-    hideReviews: "Hide reviews",
+    readReviews: "Read reviews",
     reviewThanks: "Thanks for reviewing, {login}",
     reviewHow: "Click any paragraph to add a comment card in the sidebar. Your review is posted as a GitHub Discussion in {repo}.",
     reviewGuide: "How to review",
@@ -286,6 +285,7 @@
   var ICON_DOC = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="m9 15 2 2 4-4"/></svg>';
   var ICON_EXTERNAL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   var ICON_SUBMITTED = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path class="rv-submitted-seal" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path class="rv-submitted-check" d="m8.8 12.2 2.2 2.2 4.4-4.6"/></svg>';
+  var ICON_EYE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
   var ICON_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
 
   // A neutral silhouette for protected reviewers: no remote image.
@@ -478,9 +478,8 @@
       label.textContent = writing ? S.exitReview : a.dataset.label;
       a.setAttribute("aria-pressed", writing ? "true" : "false");
     });
+    // Read keeps its label; open, it shows pressed.
     document.querySelectorAll("button.rv-banner-read").forEach(function (btn) {
-      var count = reviews ? reviews.count : 0;
-      btn.textContent = isView() ? S.hideReviews : S.readReviews + (count ? " (" + count + ")" : "");
       btn.setAttribute("aria-pressed", isView() ? "true" : "false");
     });
   }
@@ -1039,10 +1038,14 @@
       if (st.count) {
         actions.insertBefore(dyn(el("button", {
           type: "button",
-          class: "rv-banner-read",
+          class: "rv-banner-button rv-banner-button-secondary rv-banner-read",
           "aria-pressed": isView() ? "true" : "false",
           onclick: function () { setMode(isView() ? "hidden" : "view", true); },
-        }, [S.readReviews])), actions.firstChild);
+        }, [
+          icon(ICON_EYE),
+          el("span", {}, [S.readReviews]),
+          el("span", { class: "rv-banner-count" }, [String(st.count)]),
+        ])), actions.firstChild);
       }
       var write = actions.querySelector("a.rv-review-toggle");
       actions.insertBefore(dyn(el("button", {
