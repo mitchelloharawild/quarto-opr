@@ -473,7 +473,7 @@ local function banner(c)
   end
   local write
   if c.open then
-    -- Outlined, never filled: the solid accent is kept for Read.
+    -- A neutral outline, never filled: Read carries the state's colour.
     write = '<a class="rv-review-toggle rv-banner-button rv-banner-button-secondary" href="?review=1">' .. ICON_PEN
       .. '<span class="rv-toggle-text">' .. esc(s("writeReview")) .. "</span></a>"
   else
