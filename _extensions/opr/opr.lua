@@ -614,7 +614,7 @@ return {
       if not c then return nil end
       quarto.doc.add_html_dependency({
         name = "quarto-opr",
-        version = "0.3.0",
+        version = "0.4.0",
         scripts = { "review.js" },
         stylesheets = { "review.css" },
       })
