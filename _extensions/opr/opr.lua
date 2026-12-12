@@ -473,7 +473,8 @@ local function banner(c)
   end
   local write
   if c.open then
-    write = '<a class="rv-review-toggle rv-banner-button" href="?review=1">' .. ICON_PEN
+    -- Outlined, never filled: the solid accent is kept for Read.
+    write = '<a class="rv-review-toggle rv-banner-button rv-banner-button-secondary" href="?review=1">' .. ICON_PEN
       .. '<span class="rv-toggle-text">' .. esc(s("writeReview")) .. "</span></a>"
   else
     -- Closed: the button stays, inactive, and says so; the state pill is unchanged.

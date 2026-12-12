@@ -1134,9 +1134,8 @@
           el("span", { class: "rv-banner-count" }, [String(st.count)]),
         ])), actions.firstChild);
       }
-      // One primary action: Read when there are reviews, otherwise Write.
+      // Read, when there are reviews, is the one filled button; Write stays outlined.
       var write = actions.querySelector("a.rv-review-toggle");
-      if (write) write.classList.toggle("rv-banner-button-secondary", !!st.count);
       var history = actions.querySelector(".rv-banner-history");
       (history ? history.parentNode : actions).insertBefore(dyn(el("button", {
         type: "button",
