@@ -78,10 +78,11 @@ taking new reviews".
 Below the state, the banner shows the [published version](#published-version)
 if there is one, names the reviewers and says whether they reviewed this
 version and what reviewers of this version recommended, most severe first
-("Recommendations: 1 major revision, 2 accept."), then shows each scale with every reviewer's answer. Its links read
-the reviews, open the review history on GitHub, and write a review.
-**Details** lists each reviewer's version, competing interests and
-recommendation.
+("Recommendations: 1 major revision, 2 accept."), then shows each scale with every reviewer's answer. Its buttons read
+the reviews and write one; drafting needs no account, and GitHub sign-in
+comes only at Submit. **Who reviewed** lists each reviewer's version,
+competing interests and recommendation, and **History on GitHub** opens the
+review discussions.
 
 Versions are compared without a leading `v`, so `v1.0` and `1.0` match. If
 the paper has no `version`, every review counts as a review of it.
@@ -156,7 +157,7 @@ published its reviews: when Crossref links to them, it links to them too.
   so. With no open reviews, the pill is amber.
 
 The journal is never counted as a reviewer. It is listed first under
-**Details**. If the DOI can't be found, or isn't a journal or proceedings
+**Who reviewed**. If the DOI can't be found, or isn't a journal or proceedings
 article, the box is left out and rendering prints a warning.
 
 ## Assessment scales
