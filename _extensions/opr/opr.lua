@@ -436,7 +436,7 @@ local function config(meta)
   }
 end
 
--- The neutral banner: status line, "Review history" and the write button.
+-- The neutral banner: status line, the write button and "History on GitHub".
 -- It claims nothing about the reviews; review.js fills in the state once the
 -- index answers. Without JavaScript the links still work.
 local function banner(c)
