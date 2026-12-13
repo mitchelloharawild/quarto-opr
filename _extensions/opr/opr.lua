@@ -239,11 +239,39 @@ local function scales(v)
   return out
 end
 
-local function git_commit()
-  local ok, out = pcall(pandoc.pipe, "git", { "rev-parse", "--verify", "-q", "HEAD" }, "")
-  if not ok then return nil end
-  out = out:gsub("%s+$", "")
-  return out:match("^%x+$") and out or nil
+-- A review key as the service accepts it: a relative path, at most 300
+-- characters, no leading "/", no ".." segment, no backslash or NUL.
+local function valid_key(s)
+  return type(s) == "string" and s ~= "" and #s <= 300 and not s:match("^[/%s]")
+    and not s:find("[\\\0]") and not ("/" .. s .. "/"):find("/%.%./")
+end
+
+-- The git repository the document belongs to: `file`, its path from the
+-- repository root; `commit`, HEAD; `dir`, for further git commands. nil
+-- unless the document is tracked there or in HEAD's tree, so a copy rendered
+-- inside another repository's checkout never takes that repository's facts.
+local function git_repo()
+  local input = quarto.doc.input_file
+  if not input then return nil end
+  if not pandoc.path.is_absolute(input) then
+    input = pandoc.path.join({ pandoc.system.get_working_directory(), input })
+  end
+  local dir, name = pandoc.path.directory(input), pandoc.path.filename(input)
+  local function git(...)
+    local ok, out = pcall(pandoc.pipe, "git", { "--literal-pathspecs", "-C", dir, ... }, "")
+    return ok and out or nil
+  end
+  local prefix = git("rev-parse", "--show-prefix")
+  if not prefix then return nil end
+  local file = prefix:gsub("\n$", "") .. name
+  local commit = (git("rev-parse", "--verify", "-q", "HEAD") or ""):gsub("%s+$", "")
+  commit = commit:match("^%x+$") and commit or nil
+  -- Paths in this output are relative to dir, as `name` is.
+  local function lists(out) return out == name .. "\0" end
+  local tracked = lists(git("ls-files", "-z", "--", name))
+    or commit and lists(git("ls-tree", "-z", "--name-only", commit, "--", name))
+  if not tracked or not valid_key(file) then return nil end
+  return { file = file, commit = commit, dir = dir }
 end
 
 -- The repository's numeric id, which sign-in binds the token to. Taken from
@@ -261,7 +289,8 @@ local function repo_id(r, repo)
   local n = type(j) == "table" and math.tointeger(j.id)
   if n and n > 0 then return n end
   quarto.log.warning("opr: could not look up the id of " .. repo
-    .. " (is it public?). Sign-in is off; set `repo-id:` to the `id` from https://api.github.com/repos/" .. repo)
+    .. " (is it public?). It will be looked up when a reader signs in; set `repo-id:` to the `id` from https://api.github.com/repos/"
+    .. repo .. " to avoid that")
   return nil
 end
 
@@ -285,10 +314,11 @@ local function compare_versions(a, b)
   return 0
 end
 
--- The tag naming a version in the local repository ("v1.2" or "1.2"), if any.
-local function version_tag(v)
+-- The tag naming a version in the document's repository ("v1.2" or "1.2"), if any.
+local function version_tag(v, git)
+  if not git then return nil end
   for _, t in ipairs({ "v" .. v, v }) do
-    local ok, out = pcall(pandoc.pipe, "git", { "rev-parse", "--verify", "-q", "refs/tags/" .. t .. "^{commit}" }, "")
+    local ok, out = pcall(pandoc.pipe, "git", { "-C", git.dir, "rev-parse", "--verify", "-q", "refs/tags/" .. t .. "^{commit}" }, "")
     if ok and out:match("%x") then return t end
   end
   return nil
@@ -311,7 +341,7 @@ local CROSSREF_TYPES = { ["journal-article"] = true, ["proceedings-article"] = t
 -- the version the journal accepted; the journal, date and any published
 -- reviews come from the DOI's record, so the banner shows nothing typed.
 -- Anything that can't be confirmed is left out, with a warning.
-local function published(v, repo, paper_version, commit)
+local function published(v, repo, paper_version, git)
   if v == nil or v == false then return nil end
   local doi_in, version
   if pandoc.utils.type(v) == "table" then
@@ -364,9 +394,9 @@ local function published(v, repo, paper_version, commit)
   end
   local changes
   if status == "changed" then
-    local tag = version_tag(version)
+    local tag = version_tag(version, git)
     if tag then
-      changes = "https://github.com/" .. repo .. "/compare/" .. url_encode(tag) .. "..." .. (commit or "HEAD")
+      changes = "https://github.com/" .. repo .. "/compare/" .. url_encode(tag) .. "..." .. (git.commit or "HEAD")
     end
   end
   local date = string.format("%04d", parts[1])
@@ -387,7 +417,16 @@ local function published(v, repo, paper_version, commit)
   }
 end
 
-local function input_file()
+-- The document's review key: `key:` as given, else its path in its git
+-- repository, else its path in the Quarto project, else its file name.
+local function input_file(r, git)
+  local key = text(r.key)
+  if key then
+    if valid_key(key) then return key end
+    quarto.log.warning("opr: `key` must be a relative path without `..` or backslashes, at most 300 characters, got "
+      .. key .. "; ignoring it")
+  end
+  if git then return git.file end
   local file = quarto.doc.input_file
   local dir = quarto.project and quarto.project.directory
   if file and dir and file:sub(1, #dir + 1) == dir .. "/" then return file:sub(#dir + 2) end
@@ -409,7 +448,7 @@ local function config(meta)
   end
   local open = bool(r.open, true)
   local version = text(r.version) or text(meta.version)
-  local commit = git_commit()
+  local git = git_repo()
   local service = (text(r.service) or DEFAULT_SERVICE):gsub("/+$", "")
   return {
     repo = repo,
@@ -425,13 +464,13 @@ local function config(meta)
     strings = strings,
     -- Assessment scales for the review form, in the order given.
     scales = scales(r.scales),
-    published = published(r.published, repo, version, commit),
+    published = published(r.published, repo, version, git),
     paper = {
       title = text(meta.title) or text(meta.pagetitle) or "",
-      file = input_file(),
+      file = input_file(r, git),
       version = version,
       date = text(meta.date),
-      commit = commit,
+      commit = git and git.commit,
     },
   }
 end

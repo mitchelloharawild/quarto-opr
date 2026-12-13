@@ -136,13 +136,21 @@ one page, put `opr: false` in its front matter.
 | `guide`    | none                 | Link to your "how to review" guidance.                   |
 | `category` | `General`            | Discussion category for reviews (see below).             |
 | `strings`  | built in             | Replacement wording (see [Changing the wording](#changing-the-wording)). |
-| `repo-id`  | looked up on render  | Numeric repository id; set it to render offline.         |
+| `key`      | the file's path in its repository | Name the reviews are filed under. Set it to keep a document's reviews when renaming it. |
+| `repo-id`  | looked up on render  | Numeric repository id. If the lookup fails, it is looked up when a reader signs in; set it to render offline. |
 | `service`  | `https://opr.nectric.com.au` | Sign-in and review-index service.                |
 | `client-id`| the default App's    | Client ID of the GitHub App that `service` uses.         |
 
 A custom `category` must already exist under the repository's Discussions tab
 and let anyone start a discussion, so don't use an *Announcements*-type
 category.
+
+Reviews of a document are matched by `key`: by default, its path from the
+root of its git repository (`paper.qmd`, or `paper-a/index.qmd` for one of
+several papers in a repository). When the document isn't in a git
+repository, or isn't tracked by the one it sits in (a new file, or a copy
+inside another repository), it is the path in the Quarto project instead,
+and no commit is recorded with reviews.
 
 `conduct` and `guide` take a URL or a path relative to the paper. In a
 website or book project, give the source file just as you would in a navbar

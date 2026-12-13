@@ -1301,8 +1301,34 @@
   }
 
   function canSignIn() {
-    return !!(config.service && config.clientId && config.repoId && window.fetch
+    return !!(config.service && config.clientId && !repoIdFailed && window.fetch
       && window.crypto && window.crypto.subtle && window.TextEncoder && window.URL);
+  }
+
+  // The repository's numeric id, which the token is limited to. opr.lua looks
+  // it up at render; when that failed, it is asked of the service, once per
+  // page. Resolves to null when it can't be had, and sign-in is then off.
+  var repoIdFailed = false;
+  var repoIdLookup = null;
+  function repoId() {
+    if (config.repoId) return Promise.resolve(config.repoId);
+    if (!repoIdLookup) {
+      repoIdLookup = fetch(service("/categories?repo=" + encodeURIComponent(repoName())))
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function (j) {
+          var n = j && String(j.repo).toLowerCase() === repoName().toLowerCase() ? Number(j.repoId) : 0;
+          return n > 0 && n % 1 === 0 ? n : null;
+        }, function () { return null; })
+        .then(function (n) {
+          if (!n) {
+            repoIdFailed = true;
+            updateBanner();
+            if (isSidebarOpen()) renderPanel();
+          }
+          return n;
+        });
+    }
+    return repoIdLookup;
   }
 
   // A token reaches one repository, so each repository has its own sign-in.
@@ -1337,14 +1363,20 @@
     flushDraft();
     var verifier = randomB64u(32);
     var nonce = randomB64u(16);
-    pending("verifier", verifier);
-    pending("nonce", nonce);
-    window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)).then(function (hash) {
+    var id = null;
+    repoId().then(function (n) {
+      if (!n) return null;
+      id = n;
+      pending("verifier", verifier);
+      pending("nonce", nonce);
+      return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+    }).then(function (hash) {
+      if (!hash) return;
       var back = new URL(window.location.href);
       PR_PARAMS.forEach(function (k) { back.searchParams.delete(k); });
       back.searchParams.set("review", "1");
       var state = b64u(new TextEncoder().encode(JSON.stringify({
-        repo: repoName(), repo_id: config.repoId, return_to: back.toString(), nonce: nonce,
+        repo: repoName(), repo_id: id, return_to: back.toString(), nonce: nonce,
       })));
       var u = new URL("https://github.com/login/oauth/authorize");
       u.searchParams.set("client_id", config.clientId);
@@ -1380,17 +1412,22 @@
     try { state = JSON.parse(new TextDecoder().decode(fromB64u(p.pr_state))); } catch (e) { /* below */ }
     if (!state || !nonce || state.nonce !== nonce) return Promise.resolve(fail("state"));
     if (p.pr_error) return Promise.resolve(fail(p.pr_error === "access_denied" ? "denied" : p.pr_error));
-    if (!p.pr_code || !p.pr_ticket || !verifier || !canSignIn()
-      || state.repo !== repoName() || state.repo_id !== config.repoId) {
+    if (!p.pr_code || !p.pr_ticket || !verifier || !canSignIn() || state.repo !== repoName()) {
       return Promise.resolve(fail("state"));
     }
 
     var t = null;
-    return fetch(service("/token"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: p.pr_code, code_verifier: verifier, repo: state.repo, repo_id: state.repo_id, ticket: p.pr_ticket }),
-    })
+    return repoId()
+      .then(function (id) {
+        // No id: sign-in is off, which the panel says, so no error of its own.
+        if (!id) throw { off: true };
+        if (state.repo_id !== id) throw { code: "state" };
+        return fetch(service("/token"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: p.pr_code, code_verifier: verifier, repo: state.repo, repo_id: state.repo_id, ticket: p.pr_ticket }),
+        });
+      })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (!r.ok || !j.access_token) throw { code: j.error || "http_" + r.status };
@@ -1409,7 +1446,7 @@
         authLost = false;
         return true;
       })
-      .catch(function (e) { return fail(e && e.code ? e.code : "network"); });
+      .catch(function (e) { return e && e.off ? false : fail(e && e.code ? e.code : "network"); });
   }
 
   function signOut() {
