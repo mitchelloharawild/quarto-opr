@@ -462,6 +462,14 @@ body.quarto-dark {
   line-height: 1.5;
 }
 .rv-panel[hidden] { display: none; }
+/* Start below Quarto's navbar, and follow it as it hides and returns */
+@media (min-width: 992px) {
+  .rv-panel {
+    top: var(--rv-header-h, 0px);
+    height: auto;
+    transition: top 200ms linear;
+  }
+}
 .rv-panel.rv-resizing { user-select: none; }
 
 /* Resize handle */
@@ -1847,7 +1855,7 @@ body.rv-view-on .rv-ref.rv-ref-pulse {
     width: auto;
     min-width: 0;
     height: var(--rv-sheet-h, 54dvh);
-    max-height: calc(100dvh - 3rem);
+    max-height: calc(100dvh - max(3rem, var(--rv-header-h, 0px)));
     border-left: 0;
     border-top: 1px solid var(--rv-p-border);
     border-radius: 14px 14px 0 0;
@@ -1882,6 +1890,7 @@ body.rv-view-on .rv-ref.rv-ref-pulse {
   .rv-write-edit,
   .rv-card-jump,
   .rv-card-remove,
+  .rv-panel,
   .rv-panel-handle::after {
     transition: none;
   }

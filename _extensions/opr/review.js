@@ -2089,6 +2089,21 @@
     panel.appendChild(panelChrome.viewHost);
     panel.appendChild(panelChrome.writeHost);
     document.body.appendChild(panel);
+    followHeader();
+  }
+
+  // Quarto's fixed navbar hides on scrolling down and returns on scrolling up:
+  // publish how much of the window it covers, so the panel can sit below it.
+  function followHeader() {
+    var header = document.querySelector("#quarto-header.fixed-top");
+    if (!header) return;
+    function sync() {
+      var h = header.classList.contains("headroom--unpinned") ? 0 : header.offsetHeight;
+      document.documentElement.style.setProperty("--rv-header-h", h + "px");
+    }
+    new MutationObserver(sync).observe(header, { attributes: true, attributeFilter: ["class"] });
+    if (window.ResizeObserver) new ResizeObserver(sync).observe(header);
+    sync();
   }
 
   function buildPanelChrome() {
