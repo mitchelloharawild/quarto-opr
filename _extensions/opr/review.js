@@ -636,7 +636,7 @@
       login = a && a.login;
     }
     if (!login) return null;
-    return el("img", { class: cls, src: "https://github.com/" + encodeURIComponent(login) + ".png?size=" + size * 2, alt: "", width: String(size), height: String(size) });
+    return el("img", { class: cls, src: "https://avatars.githubusercontent.com/" + encodeURIComponent(login) + "?s=" + size * 2, alt: "", width: String(size), height: String(size) });
   }
 
   // A reviewer's picture, name and identity: protected reviewers have no login.
@@ -762,7 +762,7 @@
       protected: !!disc.protected,
       code: disc.code || "",
       login: a.login,
-      avatar: "https://github.com/" + encodeURIComponent(a.login) + ".png?size=64",
+      avatar: "https://avatars.githubusercontent.com/" + encodeURIComponent(a.login) + "?s=64",
       url: disc.url,
       number: disc.number,
       recommendation: values ? values.rec : "",
@@ -929,7 +929,7 @@
       node.removeAttribute("role");
       node.removeAttribute("aria-label");
     } else {
-      var src = r.avatar || (r.login ? "https://github.com/" + encodeURIComponent(r.login) + ".png?size=" + size * 2 : "");
+      var src = r.avatar || (r.login ? "https://avatars.githubusercontent.com/" + encodeURIComponent(r.login) + "?s=" + size * 2 : "");
       if (src) {
         node = el("img", { src: src, alt: "", width: String(size), height: String(size), loading: "lazy" });
         node.addEventListener("error", function () {
